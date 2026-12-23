@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pendant Perfboard — Clean Wiring Guide (Design only)</title>
+<style>
+  body { font-family:Consolas,Menlo,monospace; background:#fafafa; color:#1a1a1a; margin:0; padding:16px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .sub { font-size:12px; color:#444; margin-bottom:10px; max-width:1060px; line-height:1.55; }
+  .tabs { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
+  .tabs button { font:inherit; font-size:13px; padding:8px 12px; border:2px solid #333; background:#fff; cursor:pointer; border-radius:8px; }
+  .tabs button.active { background:#1a1a1a; color:#fff; }
+  .seg { display:flex; gap:0; margin:10px 0; }
+  .seg button { font:inherit; font-size:13px; padding:7px 14px; border:2px solid #333; background:#fff; cursor:pointer; }
+  .seg button:first-child { border-radius:8px 0 0 8px; }
+  .seg button:last-child { border-radius:0 8px 8px 0; }
+  .seg button.active { background:#1a1a1a; color:#fff; }
+  #banner { background:#10233f; color:#fff; border-radius:10px; padding:12px 14px; font-size:14px; line-height:1.6; max-width:1060px; margin:10px 0; }
+  #banner .swatch { display:inline-block; width:26px; height:10px; border-radius:5px; border:1px solid #fff; vertical-align:middle; }
+  #banner button { font:inherit; font-size:13px; padding:6px 12px; margin-right:8px; cursor:pointer; }
+  .wrap { display:flex; gap:16px; flex-wrap:wrap; align-items:flex-start; }
+  #boardPanel { background:#fff; border:2px solid #333; border-radius:10px; padding:8px; overflow:auto; max-width:100%; }
+  #side { min-width:300px; max-width:400px; }
+  #legend { background:#fff; border:2px solid #333; border-radius:10px; padding:10px; font-size:12px; }
+  #legend label { display:flex; align-items:center; gap:8px; padding:3px 0; cursor:pointer; }
+  #legend .chip { width:22px; height:8px; border-radius:4px; border:1px solid #333; flex:none; }
+  table.nets { border-collapse:collapse; font-size:12px; width:100%; margin-top:10px; background:#fff; }
+  table.nets th, table.nets td { border:1px solid #999; padding:4px 6px; text-align:left; }
+  table.nets th { background:#eee; }
+  table.nets tr.done td { color:#888; text-decoration:line-through; }
+  .warn { background:#fff3cd; border:2px solid #b58900; border-radius:10px; padding:10px; font-size:12px; margin-top:12px; line-height:1.6; }
+  svg text { font-family:Consolas,monospace; }
+  @media print { .tabs, .seg, #legend, #banner button, .noprint { display:none; } body { background:#fff; } }
+</style>
+</head>
+<body>
+<h1>Pendant Perfboard — Wiring Guide <span style="font-size:12px;color:#555">(Design/ only · dot board 2.54mm · Rev C)</span></h1>
+<div class="sub">
+  <b>How to use:</b> 1) read the <b>Schematic</b> (what connects to what). 2) pick a board, look at <b>Front</b> (where parts sit).
+  3) flip to <b>Back</b> and follow the <b>build steps one wire at a time</b> — each step names the exact holes (columns are numbers, rows are letters: <b>12L</b> = column 12, row L) and the length to cut.
+  Wires run only along hole rows/columns with square corners. A crossing without a dot is <b>not</b> a join.
+  Power and ground run first as straight buses. The battery is always connected <b>last</b>.
+  Orientation matches <b>firmware/ESP32-S3_DevKitC-1_pinlayout_v1.1.jpg</b> (USB south). If your DOIT silkscreen disagrees anywhere, your board wins.
+</div>
+<div class="tabs" id="boardTabs"></div>
+<div class="seg" id="viewSeg"></div>
+<div id="banner"></div>
+<div class="wrap">
+  <div id="boardPanel"><svg id="board" width="800" height="600"></svg>
+    <div id="boardCaption" style="font-size:12px;color:#333;margin-top:6px;max-width:900px;line-height:1.5"></div>
+  </div>
+  <div id="side">
+    <div id="legend" class="noprint"></div>
+    <table class="nets" id="netTable"></table>
+    <div class="warn"><b>Power-up order:</b> ① XL6009 alone → blue pot to <b>5.00V</b> on OUT, nail-polish dot.
+      ② Charger + cell: cell to TP4056 B+/B− <b>last</b>, tape + strain relief. ③ TP4056 OUT → XL6009 IN, meter the 5V bus.
+      ④ Then ESP/SD. Mic eats <b>3V3 only</b>. The ESP 5V-OUT pad lead is the <b>USB bench rail</b> — park it in its PARK hole, never join it to the boost 5V bus (dead on battery).</div>
+  </div>
+</div>
+<script>
+// ============================== helpers ==============================
+const PITCH = 20, MARGIN = 34;
+function rowLetter(r){ let s=""; while(r>0){ const m=(r-1)%26; s=String.fromCharCode(65+m)+s; r=Math.floor((r-1)/26);} return s; }
+function hole(c,r){ return c + rowLetter(r); }
+function XY(c,r){ return {x:MARGIN+(c-1)*PITCH, y:MARGIN+(r-1)*PITCH}; }
+const NETS = {
+  GND:   {c:"#111111", wire:"black",        d:"Ground bus — all blacks meet at the star"},
+  V5:    {c:"#d62728", wire:"red",          d:"5V bus — XL6009 OUT 5.0V → ESP 5V pin + SD VCC"},
+  V33:   {c:"#e8730c", wire:"orange",       d:"3V3 — ESP 3V3 → MIC VDD only (never 5V)"},
+  I2S_SD:{c:"#1f77b4", wire:"blue",         d:"GPIO16 → MIC SD (sound data)"},
+  I2S_WS:{c:"#2ca02c", wire:"green",        d:"GPIO17 → MIC WS (timing)"},
+  I2S_CK:{c:"#9467bd", wire:"violet",       d:"GPIO18 → MIC SCK (bit clock)"},
+  SPI_CK:{c:"#c71585", wire:"pink",         d:"GPIO12 → SD SCK"},
+  SPI_MI:{c:"#8c564b", wire:"brown",        d:"GPIO13 → SD MISO"},
+  SPI_MO:{c:"#0e9aa7", wire:"turquoise",    d:"GPIO11 → SD MOSI"},
+  SPI_CS:{c:"#6e6e6e", wire:"grey",         d:"GPIO10 → SD CS"},
+  BTN:   {c:"#7a7a00", wire:"yellow",       d:"GPIO4 → button → GND (reserve, firmware later)"},
+  LED:   {c:"#e34d4d", wire:"red + 220Ω",   d:"GPIO7 → 220Ω → LED+ , LED− → GND (reserve)"},
+  BAT:   {c:"#6a3d9a", wire:"red/black pair", d:"800mAh cell → TP4056 B+/B− (connect LAST)"},
+  CHG:   {c:"#b15928", wire:"red/black pair", d:"TP4056 OUT+/OUT− → XL6009 IN+/IN−"},
+  PARK:  {c:"#0000cc", wire:"blue",         d:"ESP 5V-OUT pad lead → PARK hole (bench only)"}
+};
+const BUILD_PRIO = {GND:0,V5:1,V33:2,I2S_SD:3,I2S_WS:3,I2S_CK:3,SPI_CK:4,SPI_MI:4,SPI_MO:4,SPI_CS:4,BTN:5,LED:5,PARK:6,CHG:7,BAT:8};
+const LEFT = ["3V3","3V3","RST","GPIO4","GPIO5","GPIO6","GPIO7","GPIO15","GPIO16","GPIO17","GPIO18","GPIO8","GPIO3","GPIO46","GPIO9","GPIO10","GPIO11","GPIO12","GPIO13","GPIO14","5V0","GND"];
+const RIGHT = ["GND","GPIO43","GPIO44","GPIO1","GPIO2","GPIO42","GPIO41","GPIO40","GPIO39","GPIO38","GPIO37","GPIO36","GPIO35","GPIO0","GPIO45","GPIO48","GPIO47","GPIO21","GPIO20","GPIO19","GND","GND"];
+function espPins(xW,y0,xE){ const p={}; LEFT.forEach((n,i)=>{p["L:"+n]={x:xW,y:y0+i,label:n};}); RIGHT.forEach((n,i)=>{p["R:"+n]={x:xE,y:y0+i,label:n};}); return p; }
+// wire: [net, fromRef, toRef, via[[c,r]...], {fly:true}]
+function pinCoord(v, ref){
+  const esp = v.comps.find(c=>c.n.startsWith("ESP32"));
+  if(ref==="ESP5V") return esp.pins["L:5V0"];
+  if(ref==="ESPGND") return esp.pins["L:GND"];
+  if(ref==="ESPOUT") return {x:esp.x+7, y:esp.y+14, flying:true};
+  if(ref==="PARKHOLE"){ const c=v.comps.find(c=>c.park); return {x:c.pins.P.x, y:c.pins.P.y}; }
+  if(ref==="BATANCH"){ const c=v.comps.find(c=>c.n.startsWith("BAT")); return {x:c.x+2, y:c.y+1}; }
+  const i = ref.indexOf(":"), pre = ref.slice(0,i), pn = ref.slice(i+1);
+  let comp=null;
+  if(pre==="L"||pre==="R") comp=esp;
+  else if(pre==="MIC") comp=v.comps.find(c=>c.n.startsWith("MIC"));
+  else if(pre==="SD") comp=v.comps.find(c=>c.n.startsWith("SD "));
+  else if(pre==="XL6009") comp=v.comps.find(c=>c.n.startsWith("XL6009"));
+  else if(pre==="TP4056") comp=v.comps.find(c=>c.n.startsWith("TP4056"));
+  else if(pre==="BTN") comp=v.comps.find(c=>c.n.startsWith("BTN"));
+  else if(pre==="LED") comp=v.comps.find(c=>c.n.startsWith("LED"));
+  else if(pre==="RISERS"||pre==="FROM-TOP") comp=v.comps.find(c=>c.riser);
+  else if(pre==="STAR") comp=v.comps.find(c=>c.star);
+  if(!comp||!comp.pins) return null;
+  return comp.pins[ref] || comp.pins[pn] || null;
+}
+function shortRef(ref){
+  const m = {"L:GPIO4":"GPIO4","L:GPIO7":"GPIO7","L:GPIO10":"GPIO10","L:GPIO11":"GPIO11","L:GPIO12":"GPIO12","L:GPIO13":"GPIO13","L:GPIO16":"GPIO16","L:GPIO17":"GPIO17","L:GPIO18":"GPIO18","L:3V3":"3V3","L:5V0":"5V0","L:GND":"GND","ESP5V":"ESP·5V0","ESPGND":"ESP·GND","ESPOUT":"ESP·OUTpad","PARKHOLE":"PARK","BATANCH":"BAT"};
+  if(m[ref]) return m[ref];
+  return ref.replace("MIC:","MIC·").replace("SD:","SD·").replace("XL6009:","XL·").replace("TP4056:","TP·").replace("RISERS:","↑").replace("FROM-TOP:","↓").replace("STAR:","*").replace("BTN:","BTN·").replace("LED:","LED·");
+}
+function wireLenHoles(v,w){
+  const A=pinCoord(v,w.a), B=pinCoord(v,w.b);
+  const pts=[A].concat((w.via||[]).map(p=>({x:p[0],y:p[1]}))).concat([B]);
+  let h=0;
+  for(let i=0;i<pts.length-1;i++) h+=Math.abs(pts[i+1].x-pts[i].x)+Math.abs(pts[i+1].y-pts[i].y);
+  return h;
+}
+function cutCm(h){ return (Math.ceil((h*0.254+4)*2)/2).toFixed(1); }
+// ============================== board data ==============================
+const VIEWS = {
+flat:{ label:"Flat bench (45×35, no cut)", W:45,H:35,
+ caption:"BACK = solder side. Stage-1 bench: ESP+MIC+SD+XL6009 on the board, TP4056 + cell on the desk via flying leads. Prove pendant_rec A→B→C here before cutting anything.",
+ comps:[
+  {n:"ESP32-S3 7.0×3.9 — USB SOUTH", x:4,y:4,w:15,h:28, pins:espPins(4,5,18)},
+  {n:"MIC INMP441 1.5×1.5 — port NORTH", x:24,y:4,w:6,h:6, pins:{VDD:{x:24,y:10,label:"VDD"},GND:{x:25,y:10,label:"GND"},SD:{x:26,y:10,label:"SD"},WS:{x:27,y:10,label:"WS"},SCK:{x:28,y:10,label:"SCK"},LR:{x:29,y:10,label:"L/R→GND"}}},
+  {n:"SD adapter 5.0×2.5 — slot NORTH", x:24,y:12,w:20,h:10, pins:{VCC:{x:25,y:22,label:"VCC"},GND:{x:29,y:22,label:"GND"},SCK:{x:33,y:22,label:"SCK"},MISO:{x:36,y:22,label:"MISO"},MOSI:{x:39,y:22,label:"MOSI"},CS:{x:42,y:22,label:"CS"}}},
+  {n:"XL6009 4.5×2.3 — pot to 5.00V", x:24,y:24,w:18,h:6, pins:{INp:{x:24,y:27,label:"IN+"},INm:{x:26,y:27,label:"IN-"},OUTp:{x:41,y:27,label:"OUT+"},OUTm:{x:39,y:27,label:"OUT-"}}},
+  {n:"TP4056 — OFF BOARD on desk", x:4,y:33,w:12,h:2, dashed:true, pins:{Bp:{x:5,y:33,label:"B+"},Bm:{x:7,y:33,label:"B-"},OUTp:{x:11,y:33,label:"OUT+"},OUTm:{x:13,y:33,label:"OUT-"}}},
+  {n:"BAT 800mAh — OFF BOARD taped", x:20,y:33,w:10,h:2, dashed:true, pins:{}},
+  {n:"BTN (reserve)", x:38,y:33,w:2,h:2, pins:{a:{x:38,y:33,label:"→GPIO4"},b:{x:39,y:33,label:"→GND"}}},
+  {n:"LED+220R (reserve)", x:41,y:33,w:3,h:2, pins:{a:{x:41,y:33,label:"→GPIO7"},b:{x:43,y:33,label:"→GND"}}},
+  {n:"PARK hole", x:31,y:33,w:1,h:1, park:true, pins:{P:{x:31,y:33,label:"PARK"}}}
+ ],
+ wires:[
+  ["GND","L:GND","MIC:GND",[[20,26],[20,10]]],
+  ["GND","MIC:LR","MIC:GND",[]],
+  ["V5","XL6009:OUTp","SD:VCC",[]],
+  ["GND","XL6009:OUTm","SD:GND",[[39,28],[29,28]]],
+  ["V5","XL6009:OUTp","ESP5V",[]],
+  ["GND","XL6009:OUTm","ESPGND",[[39,26]]],
+  ["V33","L:3V3","MIC:VDD",[]],
+  ["I2S_SD","L:GPIO16","MIC:SD",[]],
+  ["I2S_WS","L:GPIO17","MIC:WS",[]],
+  ["I2S_CK","L:GPIO18","MIC:SCK",[]],
+  ["SPI_CK","L:GPIO12","SD:SCK",[]],
+  ["SPI_MI","L:GPIO13","SD:MISO",[[36,23]]],
+  ["SPI_MO","L:GPIO11","SD:MOSI",[]],
+  ["SPI_CS","L:GPIO10","SD:CS",[]],
+  ["BTN","L:GPIO4","BTN:a",[[20,8],[20,32],[38,32]]],
+  ["GND","BTN:b","ESPGND",[[39,35],[21,35],[21,26]]],
+  ["LED","L:GPIO7","LED:a",[[44,11],[44,33]]],
+  ["GND","LED:b","ESPGND",[[45,33],[45,26]]],
+  ["PARK","ESPOUT","PARKHOLE",[[11,33]]],
+  ["CHG","TP4056:OUTp","XL6009:INp",[],{fly:true}],
+  ["CHG","TP4056:OUTm","XL6009:INm",[],{fly:true}],
+  ["BAT","BATANCH","TP4056:Bp",[],{fly:true}],
+  ["BAT","BATANCH","TP4056:Bm",[],{fly:true}]
+ ]},
+top:{ label:"TOP slice (26×34)", W:26,H:34,
+ caption:"TOP sandwich half: ESP + MIC + BTN/LED. 6 risers leave the WEST edge for the BOTTOM slice. USB south stays exposed.",
+ comps:[
+  {n:"ESP32-S3 7.0×3.9 — USB SOUTH", x:9,y:3,w:15,h:28, pins:espPins(9,4,23)},
+  {n:"MIC 1.5×1.5 — port NORTH", x:1,y:3,w:6,h:6, pins:{VDD:{x:1,y:9,label:"VDD"},GND:{x:2,y:9,label:"GND"},SD:{x:3,y:9,label:"SD"},WS:{x:4,y:9,label:"WS"},SCK:{x:5,y:9,label:"SCK"},LR:{x:6,y:9,label:"L/R"}}},
+  {n:"RISERS to BOTTOM", x:1,y:12,w:2,h:9, riser:true, pins:{R5V:{x:1,y:12,label:"5V"},RG:{x:1,y:14,label:"GND"},RS:{x:1,y:16,label:"SCK"},RM:{x:1,y:17,label:"MISO"},RO:{x:1,y:18,label:"MOSI"},RC:{x:1,y:20,label:"CS"}}},
+  {n:"BTN", x:4,y:32,w:2,h:2, pins:{a:{x:4,y:32,label:"→GPIO4"},b:{x:5,y:32,label:"→GND"}}},
+  {n:"LED+220R", x:8,y:32,w:4,h:2, pins:{a:{x:8,y:32,label:"→GPIO7"},b:{x:11,y:32,label:"→GND"}}},
+  {n:"PARK hole", x:24,y:32,w:1,h:1, park:true, pins:{P:{x:24,y:32,label:"PARK"}}}
+ ],
+ wires:[
+  ["GND","L:GND","MIC:GND",[[2,14],[2,25],[9,25]]],
+  ["GND","MIC:LR","MIC:GND",[]],
+  ["V5","RISERS:R5V","ESP5V",[[3,12],[3,24]]],
+  ["V33","L:3V3","MIC:VDD",[[1,4]]],
+  ["I2S_SD","L:GPIO16","MIC:SD",[[3,12]]],
+  ["I2S_WS","L:GPIO17","MIC:WS",[[4,13]]],
+  ["I2S_CK","L:GPIO18","MIC:SCK",[[5,14]]],
+  ["SPI_CK","L:GPIO12","RISERS:RS",[[5,21],[5,16],[1,16]]],
+  ["SPI_MI","L:GPIO13","RISERS:RM",[[5,22],[5,17],[1,17]]],
+  ["SPI_MO","L:GPIO11","RISERS:RO",[[6,20],[6,18],[1,18]]],
+  ["SPI_CS","L:GPIO10","RISERS:RC",[[4,19],[4,20],[1,20]]],
+  ["GND","RISERS:RG","ESPGND",[[2,14],[2,25]]],
+  ["BTN","L:GPIO4","BTN:a",[[7,7],[7,32]]],
+  ["GND","BTN:b","ESPGND",[[5,25]]],
+  ["LED","L:GPIO7","LED:a",[[8,10],[8,32]]],
+  ["GND","LED:b","ESPGND",[[11,25]]],
+  ["PARK","ESPOUT","PARKHOLE",[[16,32]]]
+ ]},
+bottom:{ label:"BOTTOM slice (26×34)", W:26,H:34,
+ caption:"BOTTOM sandwich half: SD (slot NORTH, stays removable) + XL6009 + TP4056 (Type-C SOUTH) + 800mAh cell foam-taped on the solder side. 6 landings arrive on the WEST edge.",
+ comps:[
+  {n:"SD adapter 5.0×2.5 — slot NORTH", x:4,y:2,w:20,h:10, pins:{VCC:{x:5,y:12,label:"VCC"},GND:{x:9,y:12,label:"GND"},SCK:{x:13,y:12,label:"SCK"},MISO:{x:16,y:12,label:"MISO"},MOSI:{x:19,y:12,label:"MOSI"},CS:{x:22,y:12,label:"CS"}}},
+  {n:"FROM-TOP landings", x:1,y:4,w:2,h:9, riser:true, pins:{R5V:{x:2,y:4,label:"5V"},RG:{x:2,y:6,label:"GND"},RS:{x:2,y:8,label:"SCK"},RM:{x:2,y:9,label:"MISO"},RO:{x:2,y:10,label:"MOSI"},RC:{x:2,y:12,label:"CS"}}},
+  {n:"XL6009 4.5×2.3 — pot to 5.00V", x:4,y:14,w:18,h:9, pins:{INp:{x:4,y:18,label:"IN+"},INm:{x:4,y:19,label:"IN-"},OUTp:{x:21,y:18,label:"OUT+"},OUTm:{x:21,y:19,label:"OUT-"}}},
+  {n:"STAR 5V / GND", x:23,y:16,w:2,h:5, star:true, pins:{S5:{x:23,y:17,label:"5V"},SG:{x:23,y:20,label:"GND"}}},
+  {n:"TP4056 — Type-C SOUTH", x:4,y:25,w:12,h:7, pins:{OUTp:{x:6,y:25,label:"OUT+"},OUTm:{x:9,y:25,label:"OUT-"},Bp:{x:4,y:30,label:"B+"},Bm:{x:6,y:30,label:"B-"}}},
+  {n:"BAT 800mAh — solder side, foam tape", x:4,y:25,w:15,h:4, dashed:true, behind:true, pins:{}}
+ ],
+ wires:[
+  ["V5","FROM-TOP:R5V","STAR:S5",[[23,4]]],
+  ["V5","STAR:S5","SD:VCC",[[23,13],[5,13]]],
+  ["V5","XL6009:OUTp","STAR:S5",[[23,18]]],
+  ["GND","FROM-TOP:RG","STAR:SG",[[24,6],[24,20]]],
+  ["GND","STAR:SG","SD:GND",[[9,20]]],
+  ["GND","XL6009:OUTm","STAR:SG",[[23,19]]],
+  ["SPI_CK","FROM-TOP:RS","SD:SCK",[[13,8]]],
+  ["SPI_MI","FROM-TOP:RM","SD:MISO",[[16,9]]],
+  ["SPI_MO","FROM-TOP:RO","SD:MOSI",[[19,10]]],
+  ["SPI_CS","FROM-TOP:RC","SD:CS",[[2,11],[22,11]]],
+  ["CHG","TP4056:OUTp","XL6009:INp",[[6,22],[4,22]]],
+  ["CHG","TP4056:OUTm","XL6009:INm",[[9,23],[4,23]]],
+  ["BAT","BATANCH","TP4056:Bp",[],{fly:true}],
+  ["BAT","BATANCH","TP4056:Bm",[],{fly:true}]
+ ]},
+cuts:{ label:"Stock cut plan", W:45,H:35, cutsOnly:true,
+ caption:"ONE 45×35 stock yields ONE 26×34 slice + spare L (repairs, button breakout). You need TWO stocks for the sandwich — or prove the flat bench on stock #1 first, then buy more.",
+ comps:[
+  {n:"CUT 26×34 → one slice", x:2,y:1,w:26,h:34, cut:true, pins:{}},
+  {n:"SPARE L — keep for repairs", x:29,y:1,w:16,h:34, spare:true, pins:{}}
+ ], wires:[]}
+};
+// build order: buses first, battery last (stable sort by priority)
+for(const k of Object.keys(VIEWS)){
+  VIEWS[k].wires = VIEWS[k].wires.map((w,i)=>({net:w[0],a:w[1],b:w[2],via:w[3]||[],fly:(w[4]&&w[4].fly)||false,idx:i}))
+    .sort((p,q)=>(BUILD_PRIO[p.net]-BUILD_PRIO[q.net])||(p.idx-q.idx));
+}
+// ============================== schematic ==============================
+const SCH = {
+  W:1040,H:700,
+  rails:[{net:"V5",y:40,label:"5V bus (XL6009 OUT, set 5.00V)"},{net:"GND",y:660,label:"GND bus (star at XL6009 OUT−)"}],
+  boxes:[
+    {n:"ESP32-S3", x:80,y:200,w:240,h:280},
+    {n:"INMP441 mic", x:700,y:120,w:220,h:140},
+    {n:"SD adapter", x:700,y:320,w:220,h:150},
+    {n:"XL6009 boost", x:80,y:520,w:220,h:80},
+    {n:"TP4056 charger", x:360,y:520,w:220,h:80},
+    {n:"BAT 800mAh", x:640,y:520,w:220,h:80},
+    {n:"BTN", x:380,y:236,w:120,h:40},
+    {n:"LED + 220R", x:380,y:130,w:120,h:50}
+  ],
+  ports:{
+    e3V3:{x:320,y:220},e4:{x:320,y:252},e7:{x:320,y:272},e16:{x:320,y:302},e17:{x:320,y:322},e18:{x:320,y:342},
+    e10:{x:320,y:382},e11:{x:320,y:402},e12:{x:320,y:422},e13:{x:320,y:442},e5V:{x:200,y:200},eGND:{x:200,y:480},eOUT:{x:320,y:462},
+    mVDD:{x:700,y:140},mSD:{x:700,y:170},mWS:{x:700,y:190},mSCK:{x:700,y:210},mGND:{x:810,y:260},
+    sVCC:{x:810,y:320},sSCK:{x:700,y:360},sMISO:{x:700,y:380},sMOSI:{x:700,y:400},sCS:{x:700,y:420},sGND:{x:810,y:470},
+    xOUTp:{x:190,y:520},xINp:{x:150,y:600},xINm:{x:200,y:600},xGND:{x:250,y:600},
+    tOUTp:{x:420,y:600},tOUTm:{x:470,y:600},tBp:{x:580,y:552},tBm:{x:580,y:572},tGND:{x:360,y:600},
+    bP:{x:640,y:552},bM:{x:640,y:572},
+    btnA:{x:380,y:256},btnB:{x:500,y:256},ledA:{x:380,y:155},ledB:{x:500,y:155},park:{x:420,y:462}
+  },
+  wires:[
+    ["V33","e3V3",[[512,220],[512,140]],"mVDD"],
+    ["I2S_SD","e16",[[536,302],[536,170]],"mSD"],
+    ["I2S_WS","e17",[[560,322],[560,190]],"mWS"],
+    ["I2S_CK","e18",[[584,342],[584,210]],"mSCK"],
+    ["SPI_CK","e12",[[608,422],[608,360]],"sSCK"],
+    ["SPI_MI","e13",[[632,442],[632,380]],"sMISO"],
+    ["SPI_MO","e11",[[656,402],[656,400]],"sMOSI"],
+    ["SPI_CS","e10",[[680,382],[680,420]],"sCS"],
+    ["V5","e5V",[],"rail:V5@200"],
+    ["V5","sVCC",[[970,320],[970,40]],"rail:V5@970"],
+    ["V5","xOUTp",[[190,500],[990,500],[990,40]],"rail:V5@990"],
+    ["GND","eGND",[],"rail:GND@200"],
+    ["GND","mGND",[[950,260],[950,660]],"rail:GND@950"],
+    ["GND","sGND",[[950,470]],"rail:GND@950b"],
+    ["GND","xGND",[],"rail:GND@250"],
+    ["GND","tGND",[],"rail:GND@360"],
+    ["BTN","e4",[],"btnA"],["BTN","btnB",[[930,256],[930,660]],"rail:GND@930"],
+    ["LED","e7",[],"ledA"],["LED","ledB",[[910,155],[910,660]],"rail:GND@910"],
+    ["CHG","tOUTp",[[420,640],[150,640]],"xINp"],
+    ["CHG","tOUTm",[[470,640],[200,640]],"xINm"],
+    ["BAT","bP",[],"tBp"],["BAT","bM",[],"tBm"],
+    ["PARK","eOUT",[],"park"]
+  ]
+};
+// ============================== render state ==============================
+let curBoard="flat", curSide="back", buildIdx=0, showAll=false, netFilter=null;
+const doneSet = {flat:new Set(),top:new Set(),bottom:new Set()};
+function boardWires(b){ return VIEWS[b].wires; }
+function ptsOf(v,w){
+  const A=pinCoord(v,w.a), B=pinCoord(v,w.b);
+  const pts=[A].concat((w.via||[]).map(p=>({x:p[0],y:p[1]}))).concat([B]);
+  return pts;
+}
+// ============================== SVG builders ==============================
+const svg=document.getElementById("board"), cap=document.getElementById("boardCaption"),
+      banner=document.getElementById("banner");
+function polyline(pts, color, width, dash, opacity){
+  const p = pts.map(q=>XY(q.x,q.y));
+  let d = `M ${p[0].x} ${p[0].y}`;
+  for(let i=1;i<p.length;i++){
+    const a=p[i-1], b=p[i];
+    if(Math.abs(a.x-b.x)<0.5||Math.abs(a.y-b.y)<0.5){ d+=` L ${b.x} ${b.y}`; }
+    else { const r=8, sx=Math.sign(b.x-a.x), sy=Math.sign(b.y-a.y);
+      const mx=b.x-sx*(Math.abs(b.y-a.y)+r), my=a.y;
+      d+=` L ${mx} ${my} Q ${b.x-sx*Math.abs(b.y-a.y)} ${my} ${b.x-sx*Math.abs(b.y-a.y)} ${my+sy*r} L ${b.x} ${b.y}`; }
+  }
+  return `<path d="${d}" fill="none" stroke="${color}" stroke-width="${width}" ${dash?`stroke-dasharray="${dash}"`:""} opacity="${opacity}" stroke-linecap="round"/>`;
+}
+function gridSVG(v){
+  let s="";
+  for(let r=1;r<=v.H;r++) for(let c=1;c<=v.W;c++){ const p=XY(c,r); s+=`<circle cx="${p.x}" cy="${p.y}" r="1.6" fill="#d4d4d4"/>`; }
+  for(let c=1;c<=v.W;c++){ const p=XY(c,1); s+=`<text x="${p.x}" y="14" font-size="10" fill="#888" text-anchor="middle">${c}</text>`; }
+  for(let r=1;r<=v.H;r++){ const p=XY(1,r); s+=`<text x="12" y="${p.y+3.5}" font-size="10" fill="#888" text-anchor="middle">${rowLetter(r)}</text>`; }
+  return s;
+}
+function compRect(c, ghost){
+  const a=XY(c.x,c.y), b=XY(c.x+c.w,c.y+c.h);
+  const fill = c.cut?"rgba(31,119,180,0.10)":c.spare?"rgba(150,150,150,0.14)":c.dashed?"rgba(0,0,0,0.03)":c.riser?"rgba(214,39,40,0.08)":c.star?"rgba(255,190,0,0.18)":ghost?"rgba(120,120,120,0.05)":"rgba(31,180,120,0.07)";
+  const dash=(c.dashed||c.cut)?` stroke-dasharray="7 4"`:ghost?` stroke-dasharray="5 4"`:"";
+  return `<rect x="${a.x-PITCH/2}" y="${a.y-PITCH/2}" width="${c.w*PITCH}" height="${c.h*PITCH}" fill="${fill}" stroke="${ghost?"#999":"#222"}" stroke-width="${ghost?1.2:1.8}"${dash} rx="5"/>`+
+    `<text x="${a.x}" y="${a.y-8}" font-size="12" font-weight="bold" fill="${ghost?"#777":"#111"}">${c.n}</text>`;
+}
+function renderFront(v){
+  let s=gridSVG(v);
+  for(const c of v.comps){ s+=compRect(c,false);
+    if(c.pins) for(const k of Object.keys(c.pins)){ const p=c.pins[k], q=XY(p.x,p.y);
+      const wired = v.wires.some(w=>{ const A=pinCoord(v,w.a),B=pinCoord(v,w.b); return (A&&A.x===p.x&&A.y===p.y)||(B&&B.x===p.x&&B.y===p.y); });
+      const col = wired?netOfPin(v,p):"#fff";
+      s+=`<circle cx="${q.x}" cy="${q.y}" r="5" fill="${col}" stroke="#111" stroke-width="1.5"><title>${p.label||k}</title></circle>`;
+      // label outside the rect when possible
+      const a=XY(c.x,c.y), b=XY(c.x+c.w,c.y+c.h);
+      let lx=q.x, anchor="middle", ly=q.y-9;
+      if(q.x<=a.x+2){ lx=q.x-8; anchor="end"; } else if(q.x>=b.x-2){ lx=q.x+8; anchor="start"; }
+      s+=`<text x="${lx}" y="${ly}" font-size="10" fill="#111" text-anchor="${anchor}" style="paint-order:stroke;stroke:#fff;stroke-width:3px;">${p.label||k}</text>`;
+    }
+  }
+  return s;
+}
+function netOfPin(v,p){
+  for(const w of v.wires){ const A=pinCoord(v,w.a),B=pinCoord(v,w.b);
+    if((A&&A.x===p.x&&A.y===p.y)||(B&&B.x===p.x&&B.y===p.y)) return NETS[w.net].c; }
+  return "#fff";
+}
+function renderBack(v){
+  let s=gridSVG(v);
+  for(const c of v.comps) s+=compRect(c,true); // ghosts
+  const ws = v.wires;
+  ws.forEach((w,i)=>{
+    let op=1;
+    if(!showAll){ if(i<buildIdx) op=0.28; else if(i>buildIdx) return; }
+    if(netFilter && w.net!==netFilter) return;
+    const col=NETS[w.net].c;
+    if(w.fly){
+      const A=pinCoord(v,w.a), B=pinCoord(v,w.b), a=XY(A.x,A.y), b=XY(B.x,B.y);
+      const mx=(a.x+b.x)/2, my=Math.min(a.y,b.y)-34;
+      s+=`<path d="M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}" fill="none" stroke="${col}" stroke-width="2.6" stroke-dasharray="8 5" opacity="${op}"/>`;
+    } else {
+      s+=polyline(ptsOf(v,w), col, (w.net==="GND"||w.net==="V5")?3.6:2.8, (w.net==="BTN"||w.net==="LED")?"7 4":"", op);
+    }
+    const A=pinCoord(v,w.a), B=pinCoord(v,w.b), a=XY(A.x,A.y), b=XY(B.x,B.y);
+    s+=`<circle cx="${a.x}" cy="${a.y}" r="5" fill="${col}" stroke="#111" stroke-width="1.6" opacity="${op}"><title>${shortRef(w.a)} ${hole(A.x,A.y)}</title></circle>`;
+    s+=`<circle cx="${b.x}" cy="${b.y}" r="5" fill="${col}" stroke="#111" stroke-width="1.6" opacity="${op}"><title>${shortRef(w.b)} ${hole(B.x,B.y)}</title></circle>`;
+    if(!showAll||true){
+      const show = showAll ? (i===buildIdx) : true;
+      if(show){
+        s+=`<text x="${a.x}" y="${a.y-10}" font-size="10" font-weight="bold" fill="${col}" text-anchor="middle" style="paint-order:stroke;stroke:#fff;stroke-width:4px;">${shortRef(w.a)}·${hole(A.x,A.y)}</text>`;
+        s+=`<text x="${b.x}" y="${b.y+16}" font-size="10" font-weight="bold" fill="${col}" text-anchor="middle" style="paint-order:stroke;stroke:#fff;stroke-width:4px;">${shortRef(w.b)}·${hole(B.x,B.y)}</text>`;
+      }
+    }
+  });
+  return s;
+}
+function renderCuts(v){
+  let s=gridSVG(v);
+  for(const c of v.comps) s+=compRect(c,false);
+  return s;
+}
+function renderSchematic(){
+  const W=SCH.W,H=SCH.H;
+  svg.setAttribute("width",W+40); svg.setAttribute("height",H+20); svg.setAttribute("viewBox",`0 0 ${W+40} ${H+20}`);
+  let s=`<rect x="0" y="0" width="${W+40}" height="${H+20}" fill="#fff"/>`;
+  for(const r of SCH.rails){
+    const col=NETS[r.net].c;
+    s+=`<line x1="40" y1="${r.y}" x2="${W}" y2="${r.y}" stroke="${col}" stroke-width="3"/>`;
+    s+=`<text x="${W-4}" y="${r.y-8}" font-size="12" font-weight="bold" fill="${col}" text-anchor="end">${r.label}</text>`;
+  }
+  for(const b of SCH.boxes){
+    s+=`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="rgba(31,180,120,0.06)" stroke="#222" stroke-width="1.8" rx="6"/>`;
+    s+=`<text x="${b.x+b.w/2}" y="${b.y-8}" font-size="13" font-weight="bold" fill="#111" text-anchor="middle">${b.n}</text>`;
+  }
+  for(const w of SCH.wires){
+    const [net,pa,via,pb]=w;
+    if(netFilter && net!==netFilter) continue;
+    const col=NETS[net].c;
+    const A = pa.startsWith("rail:")?railPoint(pa):SCH.ports[pa];
+    const B = pb.startsWith("rail:")?railPoint(pb):SCH.ports[pb];
+    const pts=[A].concat(via||[]).concat([B]);
+    let d=`M ${pts[0].x} ${pts[0].y}`;
+    for(let i=1;i<pts.length;i++){ const a=pts[i-1],b=pts[i];
+      if(Math.abs(a.x-b.x)<0.5||Math.abs(a.y-b.y)<0.5) d+=` L ${b.x} ${b.y}`;
+      else d+=` L ${b.x} ${a.y} L ${b.x} ${b.y}`; }
+    const dash=(net==="BTN"||net==="LED"||net==="BAT"||net==="CHG")?"7 4":"";
+    s+=`<path d="${d}" fill="none" stroke="${col}" stroke-width="2.6" ${dash?`stroke-dasharray="${dash}"`:""}/>`;
+    if(!pa.startsWith("rail:")) s+=`<circle cx="${A.x}" cy="${A.y}" r="4.5" fill="${col}" stroke="#111" stroke-width="1.4"/>`;
+    if(!pb.startsWith("rail:")){ if(pb==="park") s+=`<circle cx="${B.x}" cy="${B.y}" r="6" fill="none" stroke="${col}" stroke-width="2.4"/><text x="${B.x+10}" y="${B.y+4}" font-size="11" fill="${col}">PARK (N/C on battery)</text>`;
+      else s+=`<circle cx="${B.x}" cy="${B.y}" r="4.5" fill="${col}" stroke="#111" stroke-width="1.4"/>`; }
+    else s+=`<circle cx="${B.x}" cy="${B.y}" r="4.5" fill="${col}" stroke="#111" stroke-width="1.4"/>`;
+    const mid=pts[Math.floor(pts.length/2)];
+    s+=`<text x="${mid.x+6}" y="${mid.y-6}" font-size="11" font-weight="bold" fill="${col}" style="paint-order:stroke;stroke:#fff;stroke-width:4px;">${netName(net,pa,pb)}</text>`;
+  }
+  // port labels
+  for(const id of Object.keys(SCH.ports)){ const p=SCH.ports[id];
+    s+=`<text x="${p.x-8}" y="${p.y+4}" font-size="10" fill="#333" text-anchor="end" style="paint-order:stroke;stroke:#fff;stroke-width:3px;">${id}</text>`; }
+  cap.textContent="SCHEMATIC — what connects to what (not to scale). Every signal leaves the ESP32 box, crosses at right angles, lands labeled. 5V and GND are rails: a dot on a rail is a join, a crossing without a dot is not.";
+  svg.innerHTML=s;
+  buildBanner(); buildTable(); return;
+}
+function railPoint(ref){ const m=ref.match(/rail:(V5|GND)@(\d+)/); const r=SCH.rails.find(r=>r.net===m[1]); return {x:parseInt(m[2],10), y:r.y}; }
+function netName(net,pa,pb){
+  const pn = s=>s.startsWith("rail:")?"bus":s;
+  return net+" "+pn(pa)+"→"+pn(pb);
+}
+// ============================== main render ==============================
+function render(){
+  document.querySelectorAll("#boardTabs button").forEach(b=>b.classList.toggle("active", b.dataset.b===curBoard && curSide!=="schem"));
+  document.querySelectorAll("#viewSeg button").forEach(b=>b.classList.toggle("active",
+    (b.dataset.v==="front"&&curSide==="front")||(b.dataset.v==="back"&&curSide==="back")||(b.dataset.v==="schem"&&curSide==="schem")));
+  if(curSide==="schem"){ renderSchematic(); buildLegend(); return; }
+  const v=VIEWS[curBoard];
+  const Wpx=MARGIN*2+v.W*PITCH, Hpx=MARGIN*2+v.H*PITCH;
+  svg.setAttribute("width",Wpx); svg.setAttribute("height",Hpx); svg.setAttribute("viewBox",`0 0 ${Wpx} ${Hpx}`);
+  svg.innerHTML = curSide==="front" ? renderFront(v) : (v.cutsOnly?renderCuts(v):renderBack(v));
+  cap.textContent = (curSide==="front"?"FRONT = component side — parts sit here. ":"BACK = solder side — wires go here. ")+v.caption+` — grid ${v.W}×${v.H} ≈ ${(v.W*2.54/10).toFixed(1)}×${(v.H*2.54/10).toFixed(1)} cm.`;
+  buildBanner(); buildLegend(); buildTable();
+}
+function stepLabel(v,w,i){
+  const A=pinCoord(v,w.a), B=pinCoord(v,w.b);
+  const h=wireLenHoles(v,w);
+  return {a:`${shortRef(w.a)} (${hole(A.x,A.y)})`, b:`${shortRef(w.b)} (${hole(B.x,B.y)})`, len:cutCm(h)};
+}
+function buildBanner(){
+  if(curSide==="schem"||VIEWS[curBoard].cutsOnly){ banner.innerHTML="Schematic/cut view — no build steps here. Switch to a board → Back side for the wire-by-wire guide."; return; }
+  const v=VIEWS[curBoard], ws=v.wires;
+  if(buildIdx>=ws.length){ banner.innerHTML=`<b>${VIEWS[curBoard].label}: all ${ws.length} wires placed.</b> Meter check: GND→5V must NOT beep, 3V3→GND must NOT beep. Then power per the yellow box.`; return; }
+  const w=ws[buildIdx], s=stepLabel(v,w,buildIdx), col=NETS[w.net].c;
+  banner.innerHTML=`<button id="prevB">◀ Prev</button><button id="nextB">Next ▶</button>
+    <label style="font-size:13px"><input type="checkbox" id="allT" ${showAll?"checked":""}> show all wires</label><br>
+    <b>Wire ${buildIdx+1}/${ws.length}</b> <span class="swatch" style="background:${col}"></span>
+    <b>${w.net}</b> (${NETS[w.net].wire}) — <b>${s.a} → ${s.b}</b> · cut <b>≈ ${s.len} cm</b>${w.fly?" · <b>flying lead</b> (loose wire, desk)":" · solder on the BACK"} · ${NETS[w.net].d}`;
+  document.getElementById("prevB").onclick=()=>{ if(buildIdx>0){buildIdx--; render();} };
+  document.getElementById("nextB").onclick=()=>{ doneSet[curBoard].add(buildIdx); if(buildIdx<ws.length) buildIdx++; render(); };
+  document.getElementById("allT").onchange=e=>{ showAll=e.target.checked; render(); };
+}
+function buildLegend(){
+  const L=document.getElementById("legend");
+  let h="<b>Nets — click a row to isolate it (click again to release)</b><br>";
+  for(const k of Object.keys(NETS)){
+    const on = !netFilter || netFilter===k;
+    h+=`<div data-net="${k}" style="display:flex;align-items:center;gap:8px;padding:3px 0;cursor:pointer;${on?"":"opacity:0.45"}"><span class="chip" style="background:${NETS[k].c}"></span><span><b>${k}</b> — ${NETS[k].d}</span></div>`;
+  }
+  L.innerHTML=h;
+  L.querySelectorAll("div[data-net]").forEach(d=>d.onclick=()=>{ netFilter = (netFilter===d.dataset.net)?null:d.dataset.net; render(); });
+}
+function buildTable(){
+  const T=document.getElementById("netTable");
+  if(curSide==="schem"||VIEWS[curBoard].cutsOnly){ T.innerHTML=""; return; }
+  const v=VIEWS[curBoard];
+  let h=`<tr><th>#</th><th>Net</th><th>From → To (holes)</th><th>Cut</th><th>✓</th></tr>`;
+  v.wires.forEach((w,i)=>{
+    if(netFilter && w.net!==netFilter) return;
+    const s=stepLabel(v,w,i), dn=doneSet[curBoard].has(i);
+    h+=`<tr class="${dn?"done":""}"><td>${i+1}</td><td><b style="color:${NETS[w.net].c}">${w.net}</b></td><td>${s.a} → ${s.b}${w.fly?" (flying)":""}</td><td>≈${s.len}cm</td><td><input type="checkbox" data-i="${i}" ${dn?"checked":""}></td></tr>`;
+  });
+  T.innerHTML=h;
+  T.querySelectorAll("input").forEach(cb=>cb.onchange=e=>{
+    const i=parseInt(e.target.dataset.i,10);
+    if(e.target.checked) doneSet[curBoard].add(i); else doneSet[curBoard].delete(i);
+    if(e.target.checked && i===buildIdx) buildIdx++;
+    render();
+  });
+}
+// tabs
+(function(){
+  const bt=document.getElementById("boardTabs");
+  bt.innerHTML = Object.keys(VIEWS).map(k=>`<button data-b="${k}">${VIEWS[k].label}</button>`).join("");
+  bt.querySelectorAll("button").forEach(b=>b.onclick=()=>{ curBoard=b.dataset.b; if(curSide!=="schem") curSide = VIEWS[curBoard].cutsOnly?"back":curSide; buildIdx=0; showAll=false; render(); });
+  const vs=document.getElementById("viewSeg");
+  vs.innerHTML=`<button data-v="front">Front (parts)</button><button data-v="back">Back (wires)</button><button data-v="schem">Schematic</button>`;
+  vs.querySelectorAll("button").forEach(b=>b.onclick=()=>{ curSide=b.dataset.v; render(); });
+  document.addEventListener("keydown",e=>{
+    if(curSide==="schem"||VIEWS[curBoard].cutsOnly) return;
+    if(e.key==="ArrowRight"){ const ws=VIEWS[curBoard].wires; doneSet[curBoard].add(buildIdx); if(buildIdx<ws.length) buildIdx++; render(); }
+    if(e.key==="ArrowLeft"){ if(buildIdx>0) buildIdx--; render(); }
+  });
+})();
+render();
+</script>
+</body>
+</html>

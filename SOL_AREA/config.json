@@ -1,0 +1,34 @@
+{
+  "sample_rate": 16000,
+  "frame_samples": 800,
+  "torch_threads": 4,
+  "reference_seconds": 3,
+  "reference_noise_snr_db": 10,
+  "reference_mode": "speech_contrast",
+  "target_false_owner": 0.05,
+  "sources": {
+    "enrollment": "corpus/ENROLL_hindi_3398.wav",
+    "owner_test": "captures/field_20261021/REC_0002_229250.wav",
+    "other_test": "captures/field_20261021/REC_0006_2645.wav",
+    "owner_dev": "captures/field_20261021/REC_0007_2651.wav",
+    "other_dev": "captures/field_20261021/REC_0003_430990.wav",
+    "nuisance": "captures/field_20261021/REC_0013_36898.wav"
+  },
+  "ranges_seconds": {
+    "enrollment": [10, 13],
+    "other_reference": [18, 21],
+    "nuisance": [60, 63],
+    "owner_dev": [1, 7],
+    "other_dev": [10, 16],
+    "owner_test": [5, 11],
+    "other_test": [8, 14]
+  },
+  "synthetic_snr_db": 0,
+  "model": {
+    "code_repo": "xu-shitong/TSE-through-Positive-Negative-Enroll",
+    "code_revision": "c8fb49bdd2a25f0753563b2884fd49c2a35ee8e6",
+    "model_revision": "86f664b56ca0e315475d3579f54e407e0470ee32",
+    "checkpoint_url": "https://huggingface.co/ShitongXu/TSE-Pos-Neg-Enroll/resolve/86f664b56ca0e315475d3579f54e407e0470ee32/improved-monaural.pt",
+    "sha256": "b609e3c0a32cb679af37fbebc61962c6ac7dac3de218a56fcae1c5dbe9586d7a"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "brain2v1": {
+        "type": "local",
+        "codemode": false,
+        "command": [
+          "D:\\projects\\brain2v2\\.venv\\Scripts\\python.exe",
+          "-B",
+          "D:\\projects\\brain2v2\\ShipV1\\main.py",
+          "mcp"
+        ]
+      }
+    }
+  }
+}

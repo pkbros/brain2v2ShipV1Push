@@ -1,0 +1,11 @@
+- consider the front mic and me are facing in the same direction. We will say that face of the cuiboid pendant as front.
+- the back face of the pendant will be in touch of my chest/body.
+- consider the center of the front face to be (0,0) ~ (x,y).
+- the direction left will be -x and direction top will be +y and vice versa.
+- the front mic is (-15mm,0) +-2mm, and is facing front only i.e. towards the world.
+- the top mic is (0, +29mm) +-2mm, and is facing top i.e. towards my mouth.
+- since inmp441 mics are omnidirectional, orientation might not matter much.
+- Now the final angular relation can be explain like, if i draw a line from front mic towards the top mic, the line will go from pendant towards my right side, not directly up(towards my nose).
+- both mic are little inside from the front face but they both are still on the same plane so we can ingnore z axis.
+
+- the pendant's center itself is like 330mm (+-30mm) below my mouth

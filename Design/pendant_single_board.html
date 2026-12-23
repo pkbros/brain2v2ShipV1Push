@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pendant Single-Board Layout — 50x50 mm</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#0f1117;color:#e6e6e6;margin:0;padding:18px}
+  h1{font-size:20px;margin:0 0 4px} .sub{color:#9aa4b2;font-size:13px;margin-bottom:14px}
+  svg{background:#161b22;border:1px solid #2d333b;border-radius:8px;max-width:100%}
+  .note{color:#8b949e;font-size:12px;margin-top:10px;line-height:1.6}
+</style>
+</head>
+<body>
+<h1>Brain2 Pendant — proposed single PCB (50 x 50 mm, 2-layer)</h1>
+<div class="sub">Front = all parts placed directly (SMD assembly). Back = 800 mAh cell. Antenna keep-out hatched. Open with ?selftest=1 to run geometry assertions.</div>
+<div id="out"></div>
+<div class="note" id="legend"></div>
+<script>
+// ---- deterministic layout data (mm, origin top-left, board 50x50) ----
+var BOARD = 50;
+var PARTS = [
+  // id, label, x, y, w, h, side, color, pins
+  ['mcu','ESP32-S3-WROOM-1 N8R2',2,7,18,25.5,'front','#2f81f7','3V3/EN/GPIO... antenna at top-left'],
+  ['mic_top','INMP441 TOP (-> mouth)',21.8,0.1,6.4,5.8,'front','#3fb950','SD16 WS17 SCK18 | L/R->GND | port UP'],
+  ['mic_front','INMP441 FRONT (-> world)',21.8,44.1,6.4,5.8,'front','#3fb950','SD16 WS17 SCK18 | L/R->GND | port FWD'],
+  ['btn','Button (pause)',4,34,6,6,'front','#d29922','GPIO4'],
+  ['led','LED + 220R',11,38,6,3,'front','#d29922','GPIO7'],
+  ['sw','Power switch',25,27,6,6,'front','#8b5cf6','TP OUT+ -> boost IN+'],
+  ['ind','Boost inductor',33,27,4,4,'front','#f0883e','4.7-10uH'],
+  ['sch','Schottky SS14',39,27,4,4,'front','#f0883e','boost diode'],
+  ['ldo','3V3 LDO',33,33,3,3,'front','#f0883e','-> mic/module/SD'],
+  ['fb','FB R x2 / trim',39,33,5,3,'front','#f0883e','set 5.00V'],
+  ['caps','Decoupling 0603 x8',25,35,6,4,'front','#6e7681','per-IC caps'],
+  ['sd','MicroSD push-pull',30,12,14,13.5,'front','#a371f7','CS10 SCK12 MOSI11 MISO13'],
+  ['usb','USB-C (charge+flash)',4,42,9,7,'front','#58a6ff','CC1/CC2 5.1k; CH343P bridge'],
+  ['chg','CH343P bridge',15,42,4,4,'front','#58a6ff','USB-UART'],
+  ['q1','Auto-reset Q1',14,46,3,3,'front','#58a6ff','DTR->EN'],
+  ['q2','Auto-reset Q2',18,46,3,3,'front','#58a6ff','RTS->BOOT0'],
+  ['tp','Test pads x7',29,0,7,3,'front','#6e7681','UART0 TX/RX EN BOOT GND 5V 3V3'],
+  ['tp4056','TP4056 charger',29,41,5,6,'front','#db61a2','ESOP-8'],
+  ['dw01','DW01 protection',36,42,3,3,'front','#db61a2','SOT-23-6'],
+  ['fs','FS8205A MOSFET',40,42,3,3,'front','#db61a2','SOT-23-8'],
+  ['mt','MT3608 boost',44,42,3,3,'front','#f0883e','SOT-23-6, 3->5V'],
+  ['bat','Li-Po 800mAh (square)',8,8,34,34,'back','#3fb950','taped, JST-PH2.0'],
+  ['jst','JST battery connector',8,44,6,4,'back','#3fb950','B+ / B-']
+];
+// Acoustic port centres (mm, board coords). v2 ENCLOSURE GEOMETRY (tracker line 186/294):
+// DX=0 (front mic directly below top mic), DY=44mm (max that fits a 50mm board with 5.8mm packages).
+// Restores left/right symmetry -> fixes the right-side blind spot. Predicted owner +126us vs
+// friend-right +97us => +29us gap (vs today's -7us inversion). NOTE: needs firmware retune + new enclosure.
+var PORTS = [[25,3,'TOP -> mouth'],[25,47,'FRONT -> world']];
+var KEEPOUT = {x:0,y:0,w:24,h:11}; // antenna no-copper region (hatched, not a part)
+var HOLES = [[2.5,2.5],[47.5,2.5],[2.5,47.5],[47.5,47.5]]; // M2, radius 1mm
+var S = 14; // px per mm
+
+function overlaps(a,b){
+  var ax2=a[2]+a[4], ay2=a[3]+a[5], bx2=b[2]+b[4], by2=b[3]+b[5];
+  return (a[2] < bx2-0.01 && ax2 > b[2]+0.01 && a[3] < by2-0.01 && ay2 > b[3]+0.01);
+}
+function overlapsRect(a,r){
+  var ax2=a[2]+a[4], ay2=a[3]+a[5];
+  return (a[2] < r.x+r.w-0.01 && ax2 > r.x+0.01 && a[3] < r.y+r.h-0.01 && ay2 > r.y+0.01);
+}
+function holeHitsPart(px,py,part){
+  var cx=Math.max(part[2],Math.min(px,part[2]+part[4]));
+  var cy=Math.max(part[3],Math.min(py,part[3]+part[5]));
+  var dx=px-cx, dy=py-cy;
+  return (dx*dx+dy*dy) < 1.0*1.0;
+}
+function selftest(){
+  var fails=[], checks=0;
+  PARTS.forEach(function(p){
+    checks++;
+    [p[2],p[3],p[4],p[5]].forEach(function(v){ if(!isFinite(v)) fails.push(p[0]+':nonfinite'); });
+    if(p[2]<0||p[3]<0||p[2]+p[4]>BOARD+0.01||p[3]+p[5]>BOARD+0.01) fails.push(p[0]+':out-of-board');
+  });
+  // same-side AABB non-overlap
+  for(var i=0;i<PARTS.length;i++) for(var j=i+1;j<PARTS.length;j++){
+    if(PARTS[i][6]!==PARTS[j][6]) continue;
+    checks++;
+    if(overlaps(PARTS[i],PARTS[j])) fails.push(PARTS[i][0]+'~'+PARTS[j][0]+':overlap');
+  }
+  // mounting holes must not sit under a part on either side (keepout is not a part)
+  HOLES.forEach(function(h){
+    PARTS.forEach(function(p){ checks++; if(holeHitsPart(h[0],h[1],p)) fails.push('hole@'+h+'~'+p[0]); });
+  });
+  // battery inside board
+  checks++;
+  var bat=PARTS.filter(function(p){return p[0]==='bat';})[0];
+  if(!bat||bat[2]<0||bat[3]<0||bat[2]+bat[4]>BOARD||bat[3]+bat[5]>BOARD) fails.push('battery-fit');
+  // required part ids present
+  ['mcu','mic_top','mic_front','sd','usb','tp4056','mt','bat'].forEach(function(id){
+    checks++; if(!PARTS.some(function(p){return p[0]===id;})) fails.push('missing:'+id);
+  });
+  // mic acoustic geometry (v2): exactly 2 ports, dx=0, dy=44, baseline 44mm
+  checks++;
+  if(PORTS.length!==2) fails.push('port-count:'+PORTS.length);
+  if(PORTS.length===2){
+    var dx=Math.abs(PORTS[0][0]-PORTS[1][0]), dy=Math.abs(PORTS[0][1]-PORTS[1][1]);
+    var base=Math.sqrt(dx*dx+dy*dy);
+    checks+=3;
+    if(Math.abs(dx-0)>0.01) fails.push('port-dx-v2:'+dx);
+    if(Math.abs(dy-44)>0.01) fails.push('port-dy-v2:'+dy);
+    if(Math.abs(base-44)>0.01) fails.push('port-baseline-v2:'+base.toFixed(3));
+  }
+  // each port hole must sit inside its mic package footprint
+  PORTS.forEach(function(pt,i){
+    var mic = i===0 ? PARTS.filter(function(p){return p[0]==='mic_top';})[0]
+                    : PARTS.filter(function(p){return p[0]==='mic_front';})[0];
+    checks++;
+    if(!(pt[0]>=mic[2] && pt[0]<=mic[2]+mic[4] && pt[1]>=mic[3] && pt[1]<=mic[3]+mic[5])) fails.push('port-outside-mic:'+i);
+  });
+  return {checks:checks, fails:fails};
+}
+
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
+function svgBoard(originX, side, title){
+  var o='<g transform="translate('+originX+',70)">';
+  o+='<text x="0" y="-16" fill="#e6e6e6" font-size="16" font-weight="bold">'+esc(title)+'</text>';
+  // board
+  o+='<rect x="0" y="0" width="'+(BOARD*S)+'" height="'+(BOARD*S)+'" rx="6" fill="#10331f" stroke="#3fb950" stroke-width="2"/>';
+  // keepout (front only)
+  if(side==='front'){
+    o+='<pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="#f85149" stroke-width="3" opacity="0.35"/></pattern>';
+    o+='<rect x="'+(KEEPOUT.x*S)+'" y="'+(KEEPOUT.y*S)+'" width="'+(KEEPOUT.w*S)+'" height="'+(KEEPOUT.h*S)+'" fill="url(#hatch)" stroke="#f85149" stroke-width="1" stroke-dasharray="4 3"/>';
+    o+='<text x="'+(KEEPOUT.x*S+4)+'" y="'+(KEEPOUT.y*S+16)+'" fill="#ff7b72" font-size="10">ANTENNA KEEP-OUT (no copper)</text>';
+  }
+  var sideParts=PARTS.filter(function(p){return p[6]===side;});
+  sideParts.forEach(function(p){
+    var x=p[2]*S,y=p[3]*S,w=p[4]*S,h=p[5]*S;
+    o+='<rect x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="3" fill="'+p[7]+'" fill-opacity="0.22" stroke="'+p[7]+'" stroke-width="1.5"/>';
+    var short=p[1].split(' ')[0];
+    if(w>=46 && h>=18){ o+='<text x="'+(x+3)+'" y="'+(y+13)+'" fill="#e6e6e6" font-size="9" font-weight="bold">'+esc(short)+'</text>'; }
+  });
+  // acoustic port holes (through PCB, under each bottom-port mic) + baseline overlay (front only)
+  if(side==='front'){
+    PORTS.forEach(function(pt){
+      o+='<circle cx="'+(pt[0]*S)+'" cy="'+(pt[1]*S)+'" r="'+(1.1*S)+'" fill="#0d1117" stroke="#e3b341" stroke-width="1.5" stroke-dasharray="3 2"/>';
+      o+='<circle cx="'+(pt[0]*S)+'" cy="'+(pt[1]*S)+'" r="'+(0.35*S)+'" fill="#e3b341"/>';
+    });
+    o+='<line x1="'+(PORTS[0][0]*S)+'" y1="'+(PORTS[0][1]*S)+'" x2="'+(PORTS[1][0]*S)+'" y2="'+(PORTS[1][1]*S)+'" stroke="#e3b341" stroke-width="1.2" stroke-dasharray="5 3"/>';
+    var mx=(PORTS[0][0]+PORTS[1][0])/2*S, my=(PORTS[0][1]+PORTS[1][1])/2*S;
+    o+='<text x="'+(mx+6)+'" y="'+my+'" fill="#e3b341" font-size="10">44 mm v2 (0x,44y) - blind-spot fix</text>';
+  }
+  // mounting holes
+  HOLES.forEach(function(h){
+    o+='<circle cx="'+(h[0]*S)+'" cy="'+(h[1]*S)+'" r="'+(1*S)+'" fill="#0d1117" stroke="#8b949e" stroke-width="1.5"/>';
+  });
+  // dimension ticks
+  o+='<line x1="0" y1="'+(BOARD*S+10)+'" x2="'+(BOARD*S)+'" y2="'+(BOARD*S+10)+'" stroke="#8b949e" stroke-width="1"/>';
+  o+='<text x="'+(BOARD*S/2)+'" y="'+(BOARD*S+24)+'" fill="#8b949e" font-size="11" text-anchor="middle">50 mm</text>';
+  // neat parts list below the board: colored square + full label, 2 columns
+  o+='<text x="0" y="'+(BOARD*S+48)+'" fill="#c9d1d9" font-size="11" font-weight="bold">PARTS ('+sideParts.length+'):</text>';
+  sideParts.forEach(function(p,i){
+    var col=i%2, row=Math.floor(i/2);
+    var lx=col*(BOARD*S/2), ly=BOARD*S+66+row*18;
+    o+='<rect x="'+lx+'" y="'+(ly-9)+'" width="10" height="10" rx="2" fill="'+p[7]+'" fill-opacity="0.5" stroke="'+p[7]+'" stroke-width="1"/>';
+    o+='<text x="'+(lx+15)+'" y="'+ly+'" fill="#c9d1d9" font-size="10">'+esc(p[1])+'</text>';
+  });
+  o+='</g>';
+  return o;
+}
+function render(){
+  var W=1700, H=1080;
+  var s='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'">';
+  s+=svgBoard(70,'front','FRONT — all parts placed directly (SMD assembly)');
+  s+=svgBoard(900,'back','BACK — battery + JST');
+  s+='<text x="70" y="1045" fill="#8b949e" font-size="12">Solid = component body. Hatched red = antenna keep-out. Dashed yellow = 44mm mic baseline + acoustic port holes. Grey circles = M2 mounting holes (x4). Blue = USB/programming, Green = mics/battery, Orange = 5V boost chain, Purple = SD/charger, Yellow = controls.</text>';
+  s+='</svg>';
+  return s;
+}
+var svgHtml=render();
+document.getElementById('out').innerHTML=svgHtml;
+window.__SVG__=svgHtml;
+if(/[?&]selftest=1/.test(window.location.search)){
+  var r=selftest();
+  document.title=(r.fails.length?('FAIL '+r.fails.join(', ')):('PASS '+r.checks+'/'+r.checks));
+  document.getElementById('legend').textContent=document.title;
+}else{
+  document.getElementById('legend').textContent='Parts: '+PARTS.length+' | Pixel scale: '+S+'px/mm | Front+Back views. Open ?selftest=1 for geometry checks.';
+}
+</script>
+</body>
+</html>

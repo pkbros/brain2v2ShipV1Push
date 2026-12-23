@@ -1,0 +1,9 @@
+/inputs/
+/models/
+/vendor/
+/deps/
+/cache/
+/temp/
+__pycache__/
+*.wav
+*.partial

@@ -1,0 +1,21 @@
+﻿{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "brain2v2": {
+        "type": "local",
+        "codemode": false,
+        "environment": {
+          "SHIPV1_REMOTE_URL": "https://brain2-shipv2-71957385499.asia-south1.run.app",
+          "SHIPV1_API_KEY": "<your-brain2-api-key>"
+        },
+        "command": [
+          "D:\\projects\\brain2v2\\.venv\\Scripts\\python.exe",
+          "-B",
+          "D:\\projects\\brain2v2\\ShipV2\\main.py",
+          "mcp"
+        ]
+      }
+    }
+  }
+}

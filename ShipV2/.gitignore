@@ -1,0 +1,11 @@
+.runtime/
+research_data/
+.env
+__pycache__/
+*.pyc
+.venv/
+.vendor/
+*.wav
+*.npz
+*.db
+*.apk

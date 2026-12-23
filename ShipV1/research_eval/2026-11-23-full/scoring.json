@@ -1,0 +1,285 @@
+{
+  "policy": "unmarked lines are not counted as errors",
+  "variants": {
+    "V1": "pipeline as shipped (ARGON + ECAPA on uncertain only)",
+    "V2": "owner-only ECAPA on every line, 2.5 s gate kept",
+    "V3": "owner-only ECAPA on every line, no duration gate (experiment)",
+    "V4": "owner-only ECAPA per speaker cluster, applied to every line of the cluster"
+  },
+  "marks": {
+    "sub_00012": {
+      "owner": [
+        10,
+        13
+      ],
+      "other": [
+        1,
+        9,
+        14
+      ]
+    },
+    "sub_00014": {
+      "owner": [
+        7,
+        18
+      ]
+    },
+    "sub_00018": {
+      "owner": [
+        5,
+        6,
+        9
+      ]
+    }
+  },
+  "per_subject": {
+    "sub_00012": {
+      "V1_A": {
+        "lines": 16,
+        "correct": 11,
+        "wrong": 2,
+        "abstained": 3,
+        "decided": 13
+      },
+      "V1_B": {
+        "lines": 16,
+        "correct": 11,
+        "wrong": 2,
+        "abstained": 3,
+        "decided": 13
+      },
+      "V2_A": {
+        "lines": 16,
+        "correct": 11,
+        "wrong": 2,
+        "abstained": 3,
+        "decided": 13
+      },
+      "V2_B": {
+        "lines": 16,
+        "correct": 11,
+        "wrong": 2,
+        "abstained": 3,
+        "decided": 13
+      },
+      "V3_A": {
+        "lines": 16,
+        "correct": 13,
+        "wrong": 2,
+        "abstained": 1,
+        "decided": 15
+      },
+      "V3_B": {
+        "lines": 16,
+        "correct": 13,
+        "wrong": 2,
+        "abstained": 1,
+        "decided": 15
+      },
+      "V4_A": {
+        "lines": 16,
+        "correct": 13,
+        "wrong": 0,
+        "abstained": 3,
+        "decided": 13
+      },
+      "V4_B": {
+        "lines": 16,
+        "correct": 13,
+        "wrong": 0,
+        "abstained": 3,
+        "decided": 13
+      }
+    },
+    "sub_00014": {
+      "V1_A": {
+        "lines": 19,
+        "correct": 9,
+        "wrong": 1,
+        "abstained": 9,
+        "decided": 10
+      },
+      "V1_B": {
+        "lines": 19,
+        "correct": 10,
+        "wrong": 0,
+        "abstained": 9,
+        "decided": 10
+      },
+      "V2_A": {
+        "lines": 19,
+        "correct": 9,
+        "wrong": 1,
+        "abstained": 9,
+        "decided": 10
+      },
+      "V2_B": {
+        "lines": 19,
+        "correct": 10,
+        "wrong": 0,
+        "abstained": 9,
+        "decided": 10
+      },
+      "V3_A": {
+        "lines": 19,
+        "correct": 13,
+        "wrong": 2,
+        "abstained": 4,
+        "decided": 15
+      },
+      "V3_B": {
+        "lines": 19,
+        "correct": 14,
+        "wrong": 1,
+        "abstained": 4,
+        "decided": 15
+      },
+      "V4_A": {
+        "lines": 19,
+        "correct": 14,
+        "wrong": 1,
+        "abstained": 4,
+        "decided": 15
+      },
+      "V4_B": {
+        "lines": 19,
+        "correct": 15,
+        "wrong": 0,
+        "abstained": 4,
+        "decided": 15
+      }
+    },
+    "sub_00018": {
+      "V1_A": {
+        "lines": 16,
+        "correct": 9,
+        "wrong": 2,
+        "abstained": 5,
+        "decided": 11
+      },
+      "V1_B": {
+        "lines": 16,
+        "correct": 9,
+        "wrong": 2,
+        "abstained": 5,
+        "decided": 11
+      },
+      "V2_A": {
+        "lines": 16,
+        "correct": 10,
+        "wrong": 2,
+        "abstained": 4,
+        "decided": 12
+      },
+      "V2_B": {
+        "lines": 16,
+        "correct": 10,
+        "wrong": 2,
+        "abstained": 4,
+        "decided": 12
+      },
+      "V3_A": {
+        "lines": 16,
+        "correct": 13,
+        "wrong": 2,
+        "abstained": 1,
+        "decided": 15
+      },
+      "V3_B": {
+        "lines": 16,
+        "correct": 13,
+        "wrong": 2,
+        "abstained": 1,
+        "decided": 15
+      },
+      "V4_A": {
+        "lines": 16,
+        "correct": 14,
+        "wrong": 2,
+        "abstained": 0,
+        "decided": 16
+      },
+      "V4_B": {
+        "lines": 16,
+        "correct": 14,
+        "wrong": 2,
+        "abstained": 0,
+        "decided": 16
+      }
+    }
+  },
+  "overall": {
+    "V1_A": {
+      "lines": 51,
+      "correct": 29,
+      "wrong": 5,
+      "abstained": 17,
+      "decided": 34,
+      "accuracy_all_lines": 0.5686,
+      "accuracy_decided": 0.8529
+    },
+    "V1_B": {
+      "lines": 51,
+      "correct": 30,
+      "wrong": 4,
+      "abstained": 17,
+      "decided": 34,
+      "accuracy_all_lines": 0.5882,
+      "accuracy_decided": 0.8824
+    },
+    "V2_A": {
+      "lines": 51,
+      "correct": 30,
+      "wrong": 5,
+      "abstained": 16,
+      "decided": 35,
+      "accuracy_all_lines": 0.5882,
+      "accuracy_decided": 0.8571
+    },
+    "V2_B": {
+      "lines": 51,
+      "correct": 31,
+      "wrong": 4,
+      "abstained": 16,
+      "decided": 35,
+      "accuracy_all_lines": 0.6078,
+      "accuracy_decided": 0.8857
+    },
+    "V3_A": {
+      "lines": 51,
+      "correct": 39,
+      "wrong": 6,
+      "abstained": 6,
+      "decided": 45,
+      "accuracy_all_lines": 0.7647,
+      "accuracy_decided": 0.8667
+    },
+    "V3_B": {
+      "lines": 51,
+      "correct": 40,
+      "wrong": 5,
+      "abstained": 6,
+      "decided": 45,
+      "accuracy_all_lines": 0.7843,
+      "accuracy_decided": 0.8889
+    },
+    "V4_A": {
+      "lines": 51,
+      "correct": 41,
+      "wrong": 3,
+      "abstained": 7,
+      "decided": 44,
+      "accuracy_all_lines": 0.8039,
+      "accuracy_decided": 0.9318
+    },
+    "V4_B": {
+      "lines": 51,
+      "correct": 42,
+      "wrong": 2,
+      "abstained": 7,
+      "decided": 44,
+      "accuracy_all_lines": 0.8235,
+      "accuracy_decided": 0.9545
+    }
+  }
+}

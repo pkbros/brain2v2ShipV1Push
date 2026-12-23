@@ -1,0 +1,2304 @@
+﻿=============================================================================
+READ THIS FIRST (added 2026-10-20) - HISTORICAL CONTEXT DUMP.
+It contains KNOWN-WRONG numbers. Where it disagrees, TRACKER.md,
+brain2v2.md (spec v3) and firmware/dual_mic_rec_v4/DESIGN.md win.
+
+Corrections to the text below:
+  * I2S data pin is GPIO 16 (not 8). Pins: SCK 18, WS 17, SD 16.
+  * MEASURED ports: front mic (-15,0) mm, top mic (0,+29) mm, both on the
+    same plane 5 mm inside the front face => baseline 32.6 mm (NOT 27.9 mm),
+    tilted 27.3 deg toward the wearer's RIGHT.
+  * v3 thresholds 44 us / 0.28 and the +-83 us horizon are WRONG. v4 uses
+    search +-250 us (never clipped), band 300-2000 Hz, per-turn median,
+    session-adaptive threshold max(100 us, session_max*0.62).
+  * The old "owner delays imply a 50 mm baseline" fit is RETRACTED: the
+    estimator is unbiased, and a 32.6 mm baseline caps a direct path at
+    95 us. The owner's +55-70 us excess is a path effect, still unexplained.
+  * The front-baffle directivity veto and pre-emphasis are NOT in v4.
+  * Depth (z) is 0 - both ports are recessed identically; do not model a
+    port group delay as a differential effect.
+=============================================================================
+================================================================================
+BRAIN2 V2: DUAL-MIC 48 kHz TDoA SPATIAL SENSING & OWNER ATTRIBUTION SYSTEM
+FULL CONTEXT, CODE, PHYSICAL GEOMETRY, HARDWARE, DSP, & VERIFICATION REPORT
+================================================================================
+Updated: 2026-10-19
+Target Platform: DOIT ESP32-S3 N8R2 (8MB Flash, 2MB PSRAM) + 2x INMP441 I2S Mics + MicroSD SPI
+Primary Objective: Deterministic binary Owner Voice Attribution (Owner vs Other) using
+                   pure Time Difference of Arrival (TDoA) acoustic physics.
+NOTE: As requested by the user, this document contains ALL code, exact physical measurements,
+      raw telemetry, mathematical acoustic derivations, field test user observations, and
+      diagnostic findings, with ZERO condensation or truncation.
+
+================================================================================
+TABLE OF CONTENTS
+================================================================================
+1. Project Background & The Attribution Problem
+2. Why Loudness / Energy Was Killed (Experimental Proof)
+3. Physical Geometry & Enclosure Measurements (Exact Micro-Coordinates)
+4. Hardware Architecture & Wiring Scheme
+5. Firmware DSP Architecture & Math Implementation (v3 Dual-Gate Engine)
+6. Historical Field Test Diagnostics & Root Cause Analyses (REC_0004 through REC_0006)
+7. Data Formats & Sample-Accurate Timing Axiom (Audio-Time vs Wall-Clock)
+8. Complete Source Code: firmware/dual_mic_rec/dual_mic_rec.ino (Production v3)
+9. Complete Source Code: tools/score_dual_mic.py (Continuous IIR Scorer v3)
+10. Complete Source Code: tools/generate_predictions.py (Speech Turn Segmentation Engine)
+11. Latest Field Tests (REC_0007 to REC_0010) & User Observations
+12. Deep Physics & Geometry Breakdown: The "Partner of Same Height Standing Beside Me" Problem
+13. Complete Un-Summarized Telemetry Trace (REC_0009_2554, 28.0s to 52.0s)
+14. Open Questions & Technical Directives for External Frontier AI
+
+================================================================================
+1. PROJECT BACKGROUND & THE ATTRIBUTION PROBLEM
+================================================================================
+Brain2 v2 is an untethered, wearable life-logging pendant designed to record conversations,
+transcribe them, and extract tasks, commitments, and episodic memory.
+
+The core technical hurdle is OWNER ATTRIBUTION:
+When the wearer speaks ("I will submit the tax return by Friday"), the system must tag that
+statement as OWNER so it becomes a personal task. When someone else speaks ("You should submit
+the tax return"), it must NOT be attributed to the owner.
+
+In early prototypes, single-microphone audio relied on cloud speaker diarization (e.g. pyannote,
+Gemini Flash). However:
+- Cloud diarization anonymizes speakers per file (spk_1, spk_2) and doesn't know who owns the device.
+- Voiceprint embeddings (ECAPA-TDNN, Resemblyzer) fail on short (<3s) conversational turns ("Haan", "Yes", "OK"),
+  especially with Hinglish code-switching, similar demographics, and background noise.
+- Therefore, deterministic on-device physical hardware attribution is required.
+
+================================================================================
+2. WHY LOUDNESS / ENERGY WAS KILLED (EXPERIMENTAL PROOF)
+================================================================================
+A naive hypothesis was that the wearer's mouth is closer to the pendant than an external speaker,
+so owner speech should always be louder.
+Across four independent experiments documented in TRACKER.md, this was decisively proven false:
+1. Pendant air-mic measurement: Owner speech was measured at -1.4 dB relative to a conversation partner
+   sitting across a 1.2m cafe table who was projecting their voice.
+2. Hand-labeled corpus of 36 segments: Owner peak-RMS median (0.204) and partner peak-RMS median (0.214)
+   overlapped completely with an energy ROC-AUC of 0.52 (equivalent to a coin flip).
+3. Ambient noise: Ceiling fan hum, AC rumble, and cafe background chatter occupy the identical energy
+   band as quiet speech.
+4. Dynamics of movement: When walking side-by-side or turning one's head, loudness modulates unpredictably.
+
+USER HARD CONSTRAINT:
+Loudness (RMS / dB) is PERMANENTLY BANNED from being used as a positive classifier for Owner.
+Owner attribution must rely on ARRIVAL TIME DIFFERENCE (TDoA) acoustic physics.
+
+================================================================================
+3. PHYSICAL GEOMETRY & ENCLOSURE MEASUREMENTS (EXACT MICRO-COORDINATES)
+================================================================================
+Enclosure: 3D-printed wearable chest pendant box hanging ~15-20 cm below the wearer's chin.
+
+Microphone Placement (Physical Dimensions verified with calipers):
+- Mic 1 (Front / World): Mounted on the front face of the box, pointing horizontally forward (+Z).
+  Acoustic port hole is exactly 26 mm down from the top edge, and exactly 10 mm to the left of the
+  vertical center line. It is recessed 5 mm inside the front wall.
+- Mic 2 (Top / Owner): Mounted on the top face of the box, pointing vertically up toward the wearer's chin (+Y).
+  Acoustic port hole is centered horizontally (X = 0), exactly 5 mm behind the top edge.
+- Depth Plane (Z axis): Because the front mic is recessed 5 mm inside, both microphone acoustic ports sit
+  at approximately the same internal depth plane (DZ = 0.0 mm).
+
+Exact Coordinate System (Pendant-Centered):
+- Origin (0, 0, 0): Vertical center of the top edge on the front face.
+- Top Mic Port:   (X_t = 0.0 mm,   Y_t = 0.0 mm,   Z_t = -5.0 mm) -> pointing +Y
+- Front Mic Port: (X_f = -10.0 mm, Y_f = -26.0 mm, Z_f = -5.0 mm) -> pointing +Z
+
+Baseline Vector B (from Front Mic to Top Mic):
+  DX = X_t - X_f = +10.0 mm (+X axis is wearer's RIGHT)
+  DY = Y_t - Y_f = +26.0 mm (+Y axis is UPWARD toward wearer's mouth)
+  DZ = Z_t - Z_f = 0.0 mm
+  Baseline length L = sqrt(10^2 + 26^2 + 0^2) = sqrt(100 + 676) = 27.8568 mm (0.02786 m).
+
+Acoustic Constants:
+- Speed of sound c = 343.0 m/s
+- Maximum physical arrival time delay (end-fire along baseline):
+  tau_max = (0.0278568 m / 343.0 m/s) * 1e6 = 81.215 us (+-81.22 us).
+- Sampling Rate = 48,000 Hz stereo (I2S DMA).
+- Sample Period T_s = 1e6 / 48000 = 20.8333 us.
+- Maximum physical delay in discrete samples:
+  k_max = tau_max / T_s = 81.215 / 20.8333 = 3.898 samples (~+-3.9 samples).
+- Maximum search horizon in discrete cross-correlation: k in [-4, +4] samples.
+
+The Baseline Tilt Angle:
+Because DX = 10 mm and DY = 26 mm, the baseline axis between the two microphones is NOT vertical.
+It is tilted by:
+  theta_tilt = arctan(10 / 26) = 21.037 degrees off vertical toward the wearer's right (+X).
+
+================================================================================
+4. HARDWARE ARCHITECTURE & WIRING SCHEME
+================================================================================
+1. Microcontroller:
+   - DOIT ESP32-S3 DevKit N8R2 (ESP32-S3FH4R2 / N8R2: 8MB Flash, 2MB Quad-SPI PSRAM).
+   - CPU Clock: 240 MHz dual-core Xtensa LX7.
+   - Core 0: Handles background I2S DMA audio acquisition and MicroSD SPI buffer writing.
+   - Core 1: Runs Arduino loop(), DSP filtering, TDoA cross-correlation, and RGB LED driving.
+
+2. Microphones:
+   - 2x INMP441 Omnidirectional Digital MEMS Microphones with bottom port.
+   - Sensitivity: -26 dBFS @ 1 kHz, 94 dB SPL. SNR: 61 dBA. Frequency response: 60 Hz to 15 kHz.
+   - Shared I2S bus wiring:
+     * SCK / BCLK -> GPIO 18
+     * WS / LRCLK -> GPIO 17
+     * SD / DOUT  -> GPIO 8
+     * Front Mic: L/R pin tied to GND (transmits on LEFT channel, slot 0).
+     * Top Mic:   L/R pin tied to 3.3V (transmits on RIGHT channel, slot 1).
+
+3. MicroSD Card (SPI Mode):
+   - Bus: FSPI
+   - SCK  -> GPIO 12
+   - MISO -> GPIO 13
+   - MOSI -> GPIO 11
+   - CS   -> GPIO 10
+   - Card format: FAT32, 4KB-32KB cluster size.
+
+4. User Interface:
+   - Push Button: GPIO 7 (Active LOW, internal pullup). Single click toggles recording on/off cleanly.
+   - RGB LED: Common-Anode (VCC connected to 3.3V).
+     * Red   -> GPIO 14 (Active LOW)
+     * Green -> GPIO 15 (Active LOW) -> Indicates OWNER Voice Attribution.
+     * Blue  -> GPIO 9  (Active LOW) -> Indicates OTHER / External Speaker Attribution.
+
+================================================================================
+5. FIRMWARE DSP ARCHITECTURE & MATH IMPLEMENTATION (v3 DUAL-GATE ENGINE)
+================================================================================
+1. High-Pass Pre-Filter (80 Hz single-pole IIR):
+   Removes DC offset, mechanical body handling rumble, and clothing friction before WAV recording.
+   Formula: y[n] = alpha * (y[n-1] + x[n] - x[n-1]) with alpha = 0.9896 (80 Hz cutoff @ 48 kHz).
+
+2. Spatial Aliasing & The Grating Lobe Constraint:
+   For microphone spacing d = 27.86 mm, the spatial aliasing frequency is:
+     f_alias = c / (2 * d) = 343.0 / (2 * 0.0278568) = 6,156 Hz (~6.15 kHz).
+   Above 6.15 kHz, spatial grating lobes create secondary false correlation peaks.
+   Additionally, human vowel formants (F1, 100-500 Hz) have broad periods (2000-10000 us) that smear
+   the cross-correlation peak across the tiny +-81.2 us window.
+
+3. 4th-Order Cascaded Butterworth Bandpass Filter (300 Hz - 3500 Hz):
+   To ensure a single sharp, monotonic cross-correlation peak with zero grating lobes:
+   - High-Pass Stage: 2nd-order Biquad @ 300 Hz (strips vowel base energy).
+   - Low-Pass Stages: 2x cascaded 2nd-order Biquads @ 3500 Hz (4th-order roll-off = -24 dB/octave).
+   This completely suppresses sibilance (/s/, /sh/, /t/) above 3.5 kHz before spatial aliasing at 6.15 kHz.
+
+4. 25ms Direct-Path Transient Sub-Windowing:
+   Audio is acquired in 50 ms (2400 sample) windows @ 48 kHz (20 Hz evaluation rate).
+   To reject late room reflections (reverberation tail), the correlation is computed over the first
+   25 ms (1200 samples) sub-window, capturing the direct acoustic arrival path before echoes arrive.
+
+5. Time-Domain Normalized Cross-Correlation:
+   For lags k in [-5, +5]:
+     R_xy[k] = sum_{n=5}^{1195} [ sub_front[n + k] * sub_top[n] ]
+   Where k > 0 means the Top mic received the wavefront first (Top arrived at n, Front arrived at n+k).
+   The peak k_peak is searched strictly within the physical horizon k in [-4, +4].
+   Normalized Confidence:
+     conf = R_xy[k_peak] / (sqrt(sum(sub_front^2) * sum(sub_top^2)) + 1e-12).
+
+6. 3-Point Parabolic Sub-Sample Interpolation:
+   Given peak index k_peak and adjacent correlation values y0 = R[k_peak - 1], y1 = R[k_peak], y2 = R[k_peak + 1]:
+     delta = 0.5 * (y0 - y2) / (y0 - 2 * y1 + y2)
+     tau_samples = k_peak + delta  (where delta in [-0.5, +0.5])
+     lag_us = tau_samples * (1e6 / 48000.0)
+
+7. The Front-Baffle Directivity Veto (Dual-Gate Rule):
+   - Primary Gate (TDoA): lag_us >= +44.0 us (Elevation above pendant toward wearer's mouth).
+   - Secondary Gate (Physical Shadowing Veto):
+     diff_db = 20 * log10(RMS_top / RMS_front) >= -2.0 dB.
+     If an external speaker plays in front of the wearer, the Front mic receives direct sound,
+     while the Top mic is shadowed behind the plastic enclosure wall.
+     If diff_db < -2.0 dB (Front mic is >2 dB louder than Top mic), the Owner tag is VETOED,
+     even if multi-path reflections create a positive lag.
+
+================================================================================
+6. HISTORICAL FIELD TEST DIAGNOSTICS & ROOT CAUSE ANALYSES
+================================================================================
+6.1 Forensic Autopsy of REC_0006 (Room Speaker False-Green Glitch)
+In early firmware v2, pre-emphasis whitening (w[n] = x[n] - 0.92 * x[n-1]) was applied.
+Result: When a room speaker played audio, the LED was 55%-60% False Green!
+Mathematical Cause:
+The pre-emphasis filter introduced severe phase advance (group delay -7.29 samples @ 500 Hz).
+Because the Top mic picks up more low-frequency chest resonance while the Front mic picks up direct
+room sound, the differential group delay shifted the correlation peak by +6 to +8 samples (+125 to +167 us).
+The [-4, +4] search window clamped this out-of-horizon peak to +4 samples (+81.2 us), producing false Green.
+Solution: Pre-emphasis was eliminated. Replaced with pure Butterworth 300-3500 Hz bandpass.
+
+================================================================================
+7. DATA FORMATS & SAMPLE-ACCURATE TIMING AXIOM (AUDIO-TIME VS WALL-CLOCK)
+================================================================================
+7.1 The Three Telemetry Files Generated per Recording Session:
+1. REC_XXXX_<startms>.wav: 48,000 Hz, 16-bit stereo PCM (Ch0 = Front Mic, Ch1 = Top Mic).
+2. REC_XXXX_<startms>.csv: Telemetry frame logged every 50 ms window:
+   `# t_ms,rms_front,rms_top,diff_db,lag_us,corr_conf,elev_deg,owner`
+3. REC_XXXX_<startms>.json: Session summary header containing metadata and global tag ratios.
+
+7.2 CRITICAL DISCOVERY: Audio-Time vs. Wall-Clock (millis) Desynchronization
+- In the CSV telemetry, column 0 (`t_ms`) records ESP32 `millis() - wavStartMs`.
+- During continuous SD card recording, SPI write latencies stall the Arduino `loop()` periodically.
+- For example, in `REC_0007_2542`, the last CSV row lists `t_ms = 59,930 ms` (~60 seconds).
+- HOWEVER, the hardware I2S DMA engine runs continuously without dropping samples.
+  The WAV file contains exactly 1,716,000 stereo samples = 35.750 seconds of audio.
+  There are exactly 715 CSV frames: 715 * 0.050 s = 35.750 seconds!
+- RULE FOR EAR VERIFICATION:
+  Never use `t_ms` to scrub audio in Audacity or media players.
+  Always calculate sample-accurate audio time:
+    Audio_Time (seconds) = Window_Index * 0.050 seconds.
+
+================================================================================
+8. COMPLETE SOURCE CODE: firmware/dual_mic_rec/dual_mic_rec.ino
+================================================================================
+```cpp
+// ==============================================================================
+// Brain2 v2: Dual-Mic 48 kHz TDoA Wearable Pendant Recorder (v3 Calibrated)
+// Target: DOIT ESP32-S3 N8R2 (8MB Flash, 2MB PSRAM)
+// Mics:   2x INMP441 I2S digital microphones on a single shared I2S bus
+//         - Mic 1 (Front): Left channel (L/R -> GND), pointing horizontally forward (+Z)
+//         - Mic 2 (Top):   Right channel (L/R -> 3V3), pointing straight up (+Y)
+// MicroSD: SPI Mode (SCK=12, MISO=13, MOSI=11, CS=10)
+// Buttons: GPIO7 (Single push = clean stop/record toggle)
+// RGB LED: Common-Anode (R=14, G=15, B=9, active LOW)
+//
+// Key Upgrades in v3:
+// 1. Physical Horizon Search Constraint: Peak search restricted strictly to physical
+//    acoustic limits k in [-4, +4] samples (+-83.3 us), using k = +-5 only for parabolic
+//    interpolation neighbors. Eliminates false Green peak-hopping at k = +6..+8 from room echoes!
+// 2. Whitened Bandpass TDoA Chain: Combines 300-3500 Hz Butterworth Bandpass with
+//    1st-order Pre-Emphasis spectral flattening (PE_ALPHA = 0.92) so 300-600 Hz room/speaker
+//    boominess cannot flatten the cross-correlation peak, while 3500 Hz LP stops spatial aliasing.
+// 3. Peak Prominence (Sharpness) Check + Confidence-Weighted Lag EMA + 2-Frame Hysteresis:
+//    Prevents room speaker reflections from latching the hangover state into false Green.
+// ==============================================================================
+
+#include <Arduino.h>
+#include <SPI.h>
+#include <SD.h>
+#include "ESP_I2S.h"
+#include <math.h>
+
+// ---- I2S (shared stereo bus, both mics) ----
+static const int I2S_SCK = 18;
+static const int I2S_WS  = 17;
+static const int I2S_SD  = 16;
+static const int RATE = 48000;
+I2SClass i2s;
+
+// ---- SD (SPI, proven pins from stress_rec) ----
+static const int SD_SCK  = 12;
+static const int SD_MISO = 13;
+static const int SD_MOSI = 11;
+static const int SD_CS   = 10;
+SPIClass sdSPI(FSPI);
+
+// ---- Physical Geometry (mm, measured in pendant box) ----
+// Front mic is 26mm down, 10mm left of center, 5mm recessed.
+// Top mic is centered horizontally, 5mm behind top edge.
+// Both mic acoustic ports sit at the same internal depth plane (DZ = 0).
+static const float DX_MM = 10.0f;  // Front mic 10mm left of Top mic
+static const float DY_MM = 26.0f;  // Top mic 26mm above Front mic
+static const float DZ_MM = 0.0f;   // Same depth plane
+static const float BASELINE_M = sqrtf(DX_MM*DX_MM + DY_MM*DY_MM + DZ_MM*DZ_MM) / 1000.0f; // 0.02786 m
+static const float SPEED_OF_SOUND = 343.0f;
+static const float MAX_LAG_US = (BASELINE_M / SPEED_OF_SOUND) * 1e6f; // 81.22 us
+static const float SAMPLE_T_US = 1e6f / (float)RATE; // 20.833 us
+
+// CRITICAL FIX: Physical max lag is +-3.90 samples (+-81.22 us).
+// Searching out to +-8 samples allowed room reflections and formant sidelobes at +104..+166 us
+// to hijack k_peak and falsely trigger Green!
+// We compute lags [-5, +5] (11 lags) so k = +-4 has valid +-5 neighbors for parabolic fit,
+// and we restrict peak picking strictly to k in [-4, +4]!
+static const int MAX_LAG_CALC = 5; // compute r_lag for k in [-5, +5]
+static const int MAX_LAG_PEAK = 4; // only allow peak at physical lags k in [-4, +4]
+
+// ---- TDoA DSP ----
+static const int WIN_SAMPLES = 2400; // 50 ms @ 48 kHz -> 20 Hz output
+static const int SUB_SAMPLES = 1200; // 25 ms sub-window @ 48 kHz for direct-path transient tracking
+static float buf_front[WIN_SAMPLES];
+static float buf_top[WIN_SAMPLES];
+static int16_t pcmBuf[WIN_SAMPLES * 2]; // interleaved L/R for WAV write
+static int pcmBufIdx = 0;
+static int samp_idx = 0;
+
+// High-pass filter (80 Hz single-pole IIR, removes DC + handling rumble for natural WAV)
+static const float HP_ALPHA = 0.9896f; // alpha for ~80 Hz cutoff @ 48 kHz
+static float hp_xf = 0, hp_yf = 0;
+static float hp_xt = 0, hp_yt = 0;
+
+// ---- 2nd-Order Biquad Direct Form I Filter ----
+struct Biquad {
+  float b0, b1, b2;
+  float a1, a2;
+  float x1, x2;
+  float y1, y2;
+
+  void init(float _b0, float _b1, float _b2, float _a1, float _a2) {
+    b0 = _b0; b1 = _b1; b2 = _b2;
+    a1 = _a1; a2 = _a2;
+    reset();
+  }
+  void reset() {
+    x1 = x2 = y1 = y2 = 0.0f;
+  }
+  inline float process(float in) {
+    float out = b0 * in + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1; x1 = in;
+    y2 = y1; y1 = out;
+    return out;
+  }
+};
+
+// Cascaded Bandpass: HP 300 Hz + 2x LP 3500 Hz (4th-order Steep Roll-off @ 3500 Hz)
+// A 4th-order (2-stage) low-pass at 3500 Hz gives -24 dB/octave attenuation above 3.5 kHz,
+// completely crushing sibilant grating lobes above f_alias = 6.15 kHz!
+static Biquad hp300_f, hp300_t;
+static Biquad lp3500_f1, lp3500_t1;
+static Biquad lp3500_f2, lp3500_t2;
+
+// ---- Owner detection thresholds (TDoA Primary + Baffle Veto) ----
+static const float OWNER_LAG_THRESH_US = 44.0f; // Owner from above is +55..+81 us; right-side max is +29.15 us
+static const float OWNER_CONF_THRESH   = 0.28f; // Normalized bandpass correlation confidence gate
+static const float SILENCE_RMS_THRESH  = 0.005f; // Silence gate
+// Front-Baffle Physical Shadowing Veto:
+// Owner mouth is 15cm directly above Top mic (on-axis) and facing away from Front mic.
+// Physical direct path guarantees Top mic is at least as loud as Front mic (diff_db >= -2.0 dB).
+// If Front mic is >2.0 dB louder than Top mic, sound wave originated in front of the wearer (world/speaker), NOT mouth!
+static const float BAFFLE_MIN_DIFF_DB  = -2.0f; // diff_db >= -2.0 dB required for Owner tag
+
+// Temporal smoothing & hysteresis state
+static float smooth_lag_us     = 0.0f;
+static bool  lag_initialized   = false;
+static int   owner_streak      = 0;
+static int   other_streak      = 0;
+static int   hangover_frames   = 0;
+static int   hangover_state    = 0;
+
+// ---- Pins ----
+static const int PIN_BTN = 7;
+static const int PIN_R   = 14;
+static const int PIN_G   = 15;
+static const int PIN_B   = 9;
+
+// ---- WAV writer (stereo, proven r+ pattern from stress_rec) ----
+struct WavHeader {
+  char riff[4]      = {'R','I','F','F'};
+  uint32_t flen     = 0;
+  char wave[4]      = {'W','A','V','E'};
+  char fmt[4]       = {'f','m','t',' '};
+  uint32_t fmtlen   = 16;
+  uint16_t fmttag   = 1;     // PCM
+  uint16_t ch       = 2;     // STEREO
+  uint32_t rate     = RATE;
+  uint32_t bytesec  = RATE * 2 * 2; // 48000 * 2ch * 2bytes = 192000 B/s
+  uint16_t align    = 4;     // 2ch * 2bytes
+  uint16_t bits     = 16;
+  char data[4]      = {'d','a','t','a'};
+  uint32_t datalen  = 0;
+};
+
+File wav;
+File csvFile;
+uint32_t wavDataLen   = 0;
+uint32_t wavStartMs   = 0;
+uint32_t lastSafeMs   = 0;
+uint32_t lastReopenMs = 0;
+uint32_t lastBeatMs   = 0;
+char wavName[32]      = {0};
+char csvName[32]      = {0};
+bool recOpen          = false;
+static int fileSeq    = 0;
+static uint32_t ownerFrames = 0;
+static uint32_t otherFrames = 0;
+static uint32_t totalFrames = 0;
+
+// ---- Timing policy ----
+static const unsigned long SAFE_MS   = 10000UL;  // header rewrite + CSV flush period (10s)
+static const unsigned long REOPEN_MS = 60000UL;  // close+reopen FAT commit cadence (60s)
+static const unsigned long ROTATE_MS = 600000UL; // 10 min per file
+
+// ---- LED ----
+static void ledOff() {
+  digitalWrite(PIN_R, HIGH);
+  digitalWrite(PIN_G, HIGH);
+  digitalWrite(PIN_B, HIGH);
+}
+
+// ---- SD helpers ----
+static bool isRecName(const char *n) {
+  return n[0]=='R' && n[1]=='E' && n[2]=='C' && n[3]=='_';
+}
+
+static int nextIndex() {
+  int best = 0;
+  File root = SD.open("/");
+  if (!root) return 1;
+  while (true) {
+    String path = root.getNextFileName();
+    if (path.length() == 0) break;
+    const char *full = path.c_str();
+    const char *n = (full[0]=='/') ? full+1 : full;
+    if (isRecName(n)) {
+      int v = atoi(n + 4);
+      if (v > best) best = v;
+    }
+  }
+  root.close();
+  return best + 1;
+}
+
+static bool patchHeaderToSize(const char *path) {
+  File f = SD.open(path, "r+");
+  if (!f) return false;
+  size_t sz = f.size();
+  if (sz < sizeof(WavHeader)) { f.close(); return false; }
+  uint32_t actual = (uint32_t)(sz - sizeof(WavHeader));
+  uint8_t hdr[sizeof(WavHeader)];
+  f.seek(0);
+  if (f.read(hdr, sizeof(hdr)) != sizeof(hdr)) { f.close(); return false; }
+  uint32_t hFlen, hData;
+  memcpy(&hFlen, hdr+4, 4);
+  memcpy(&hData, hdr+40, 4);
+  if (hData == actual && hFlen == 36 + actual) { f.close(); return true; }
+  uint32_t flen = 36 + actual;
+  f.seek(4);  f.write((uint8_t*)&flen, 4);
+  f.seek(40); f.write((uint8_t*)&actual, 4);
+  f.close();
+  Serial.printf("# repair %s: header %lu -> patched to %lu\n", path, hData, actual);
+  return true;
+}
+
+static void bootRepair() {
+  int best = 0;
+  char newest[32] = {0};
+  File root = SD.open("/");
+  if (!root) return;
+  while (true) {
+    String path = root.getNextFileName();
+    if (path.length() == 0) break;
+    const char *full = path.c_str();
+    const char *n = (full[0]=='/') ? full+1 : full;
+    size_t ln = strlen(n);
+    // CRITICAL: Only inspect and repair .wav files! NEVER drop .csv files!
+    if (isRecName(n) && ln > 4 && strcmp(n + ln - 4, ".wav") == 0) {
+      char p[32]; snprintf(p, sizeof(p), "/%s", n);
+      File f = SD.open(p, FILE_READ);
+      if (f) {
+        size_t sz = f.size(); f.close();
+        if (sz < sizeof(WavHeader)) {
+          SD.remove(p);
+          Serial.printf("# repair: dropped stub %s\n", p);
+          continue;
+        }
+      }
+      int v = atoi(n+4);
+      if (v > best) { best = v; snprintf(newest, sizeof(newest), "/%s", n); }
+    }
+  }
+  root.close();
+  if (newest[0]) {
+    patchHeaderToSize(newest);
+    Serial.println("# repair: newest file verified/patched");
+  }
+}
+
+// ---- Safe checkpoint: rewrite WAV header in place + flush CSV ----
+static void safeCheckpoint(unsigned long now) {
+  if (!recOpen) return;
+  uint32_t flen = 36 + wavDataLen;
+  wav.seek(4);  wav.write((uint8_t*)&flen, 4);
+  wav.seek(40); wav.write((uint8_t*)&wavDataLen, 4);
+  wav.flush();
+  wav.seek(wav.size());
+  if (csvFile) csvFile.flush();
+  lastSafeMs = now;
+}
+
+// ---- Close + reopen for FAT commit ----
+static void reopenRec(unsigned long now) {
+  if (!recOpen) return;
+  safeCheckpoint(now);
+  wav.close();
+  wav = SD.open(wavName, "r+");
+  if (!wav) {
+    Serial.println("# ERROR: reopen failed");
+    return;
+  }
+  wav.seek(wav.size());
+  if (csvFile) {
+    csvFile.close();
+    csvFile = SD.open(csvName, FILE_APPEND);
+  }
+  lastReopenMs = now;
+  Serial.println("# rec reopen (commit point)");
+}
+
+// ---- Write CSV telemetry sidecar ----
+static void writeCsvLine(unsigned long t_ms, float rms_f, float rms_t,
+                         float diff_db, float lag_us, float conf,
+                         float elev, int owner) {
+  if (!csvFile) return;
+  char line[128];
+  snprintf(line, sizeof(line), "%lu,%.5f,%.5f,%.2f,%.1f,%.3f,%.1f,%d\n",
+           t_ms, rms_f, rms_t, diff_db, lag_us, conf, elev, owner);
+  csvFile.print(line);
+}
+
+// ---- Write JSON sidecar at close ----
+static void writeSidecar(unsigned long durMs) {
+  char spath[32];
+  strncpy(spath, wavName, sizeof(spath)-1);
+  char *dot = strrchr(spath, '.');
+  if (!dot) return;
+  strcpy(dot, ".json");
+  File sf = SD.open(spath, FILE_WRITE);
+  if (!sf) return;
+  float ownerPct = totalFrames > 0 ? (ownerFrames * 100.0f / totalFrames) : 0.0f;
+  char buf[256];
+  snprintf(buf, sizeof(buf),
+    "{\"file\":\"%s\",\"mode\":\"dual_mic_tdoa_v3\",\"rate\":%d,"
+    "\"dur_s\":%lu,\"bytes\":%lu,"
+    "\"owner_frames\":%lu,\"other_frames\":%lu,\"total_frames\":%lu,"
+    "\"owner_pct\":%.1f,"
+    "\"baseline_mm\":%.1f,\"max_lag_us\":%.1f}",
+    wavName+1, RATE, durMs/1000, wavDataLen,
+    ownerFrames, otherFrames, totalFrames, ownerPct,
+    BASELINE_M * 1000.0f, MAX_LAG_US);
+  sf.print(buf);
+  sf.close();
+  Serial.printf("# sidecar %s  owner=%.1f%%\n", spath, ownerPct);
+}
+
+// ---- Open recording ----
+static void openRec() {
+  snprintf(wavName, sizeof(wavName), "/REC_%04d_%lu.wav", fileSeq++, millis());
+  strncpy(csvName, wavName, sizeof(csvName)-1);
+  char *dot = strrchr(csvName, '.');
+  if (dot) strcpy(dot, ".csv");
+
+  wav = SD.open(wavName, FILE_WRITE);
+  if (!wav) {
+    Serial.println("# ERROR: SD create failed");
+    while (1) { digitalWrite(PIN_R, LOW); delay(1000); Serial.println("# halted: sd"); }
+  }
+  WavHeader h;
+  wav.write((uint8_t*)&h, sizeof(h));
+  wav.close();
+  wav = SD.open(wavName, "r+");
+  if (!wav) {
+    Serial.println("# ERROR: r+ open failed");
+    while (1) { digitalWrite(PIN_R, LOW); delay(1000); Serial.println("# halted: sd r+"); }
+  }
+  wav.seek(wav.size());
+
+  csvFile = SD.open(csvName, FILE_WRITE);
+  if (csvFile) {
+    csvFile.println("# brain2v2 dual_mic_rec v3 TDoA telemetry");
+    csvFile.printf("# baseline_mm=%.1f max_lag_us=%.1f rate=%d\n",
+                   BASELINE_M*1000.0f, MAX_LAG_US, RATE);
+    csvFile.println("# t_ms,rms_front,rms_top,diff_db,lag_us,corr_conf,elev_deg,owner");
+    csvFile.flush();
+  }
+
+  wavDataLen      = 0;
+  wavStartMs      = millis();
+  lastSafeMs      = wavStartMs;
+  lastReopenMs    = wavStartMs;
+  ownerFrames     = 0;
+  otherFrames     = 0;
+  totalFrames     = 0;
+  samp_idx        = 0;
+  pcmBufIdx       = 0;
+  hp_xf           = 0.0f;
+  hp_yf           = 0.0f;
+  hp_xt           = 0.0f;
+  hp_yt           = 0.0f;
+  smooth_lag_us   = 0.0f;
+  lag_initialized = false;
+  owner_streak    = 0;
+  other_streak    = 0;
+  hangover_frames = 0;
+  hangover_state  = 0;
+  hp300_f.reset();
+  hp300_t.reset();
+  lp3500_f1.reset();
+  lp3500_t1.reset();
+  lp3500_f2.reset();
+  lp3500_t2.reset();
+  recOpen         = true;
+  Serial.printf("# rec open %s\n", wavName);
+}
+
+// ---- Close recording ----
+static void closeRec(const char *why) {
+  if (!recOpen) return;
+  recOpen = false;
+  unsigned long durMs = millis() - wavStartMs;
+  safeCheckpoint(millis());
+  wav.close();
+
+  if (csvFile) { csvFile.flush(); csvFile.close(); }
+
+  Serial.printf("# rec closed %s (%s) dur=%lus bytes=%lu owner=%lu other=%lu\n",
+                wavName, why, durMs/1000, wavDataLen, ownerFrames, otherFrames);
+  writeSidecar(durMs);
+}
+
+// ---- TDoA DSP: process one 50ms window using best 25ms transient sub-window ----
+static void processWindow() {
+  unsigned long now_ms = millis() - wavStartMs;
+
+  // 1. Compute natural RMS per channel from pcmBuf
+  //    Also measure whitened-bandpass energy in Sub-Window 0 vs Sub-Window 1
+  double sq_f = 0, sq_t = 0;
+  double e_sub0 = 0, e_sub1 = 0;
+
+  for (int i = 0; i < WIN_SAMPLES; i++) {
+    float nat_f = (float)pcmBuf[i * 2]     / 32767.0f;
+    float nat_t = (float)pcmBuf[i * 2 + 1] / 32767.0f;
+    sq_f += (double)nat_f * nat_f;
+    sq_t += (double)nat_t * nat_t;
+
+    double we = (double)buf_front[i] * buf_front[i] + (double)buf_top[i] * buf_top[i];
+    if (i < SUB_SAMPLES) e_sub0 += we;
+    else                 e_sub1 += we;
+  }
+
+  float rms_f = sqrtf((float)(sq_f / WIN_SAMPLES));
+  float rms_t = sqrtf((float)(sq_t / WIN_SAMPLES));
+  float diff_db = 20.0f * log10f((rms_t + 1e-6f) / (rms_f + 1e-6f));
+
+  // 2. Pick the 25ms sub-window (1200 samples) with higher transient energy
+  const float *sub_f = (e_sub0 >= e_sub1) ? &buf_front[0] : &buf_front[SUB_SAMPLES];
+  const float *sub_t = (e_sub0 >= e_sub1) ? &buf_top[0]   : &buf_top[SUB_SAMPLES];
+
+  double sub_sq_f = 0, sub_sq_t = 0;
+  for (int i = 0; i < SUB_SAMPLES; i++) {
+    sub_sq_f += (double)sub_f[i] * sub_f[i];
+    sub_sq_t += (double)sub_t[i] * sub_t[i];
+  }
+
+  // 3. Normalized Cross-Correlation for k in [-MAX_LAG_CALC, +MAX_LAG_CALC] ([-5, +5])
+  //    Peak search is strictly constrained to physical horizon k in [-MAX_LAG_PEAK, +MAX_LAG_PEAK] ([-4, +4])!
+  static const int NUM_LAGS = 2 * MAX_LAG_CALC + 1; // 11 lags
+  float r_lag[NUM_LAGS];
+
+  for (int k = -MAX_LAG_CALC; k <= MAX_LAG_CALC; k++) {
+    double cc = 0;
+    for (int n = MAX_LAG_CALC; n < SUB_SAMPLES - MAX_LAG_CALC; n++) {
+      cc += (double)sub_f[n + k] * sub_t[n];
+    }
+    r_lag[k + MAX_LAG_CALC] = (float)cc;
+  }
+
+  // Find peak ONLY within physical acoustic horizon k in [-4, +4]
+  int k_peak = 0;
+  float max_r = -1e20f;
+  for (int k = -MAX_LAG_PEAK; k <= MAX_LAG_PEAK; k++) {
+    float val = r_lag[k + MAX_LAG_CALC];
+    if (val > max_r) {
+      max_r = val;
+      k_peak = k;
+    }
+  }
+
+  // Normalized correlation confidence [0.0, 1.0]
+  float denom = sqrtf((float)(sub_sq_f * sub_sq_t)) + 1e-12f;
+  float conf = max_r / denom;
+  if (conf < 0.0f) conf = 0.0f;
+  if (conf > 1.0f) conf = 1.0f;
+
+  // 4. 3-Point Parabolic Sub-Sample Interpolation around k_peak
+  //    Because k_peak is in [-4, +4] and r_lag is computed for [-5, +5],
+  //    idx-1 and idx+1 are ALWAYS valid!
+  float tau_samples = (float)k_peak;
+  int idx = k_peak + MAX_LAG_CALC;
+  float y0 = r_lag[idx - 1];
+  float y1 = r_lag[idx];
+  float y2 = r_lag[idx + 1];
+  float div = y0 - 2.0f * y1 + y2;
+  if (fabsf(div) > 1e-9f) {
+    float delta = 0.5f * (y0 - y2) / div;
+    if (delta >= -0.5f && delta <= 0.5f) {
+      tau_samples += delta;
+    }
+  }
+
+  float raw_lag_us = tau_samples * SAMPLE_T_US;
+  if (raw_lag_us > MAX_LAG_US)  raw_lag_us = MAX_LAG_US;
+  if (raw_lag_us < -MAX_LAG_US) raw_lag_us = -MAX_LAG_US;
+
+  // 5. Confidence-Weighted Lag Smoothing + Hysteresis
+  bool is_active   = (rms_f >= SILENCE_RMS_THRESH || rms_t >= SILENCE_RMS_THRESH);
+  bool is_coherent = (conf >= OWNER_CONF_THRESH);
+
+  if (is_active && is_coherent) {
+    if (!lag_initialized) {
+      smooth_lag_us = raw_lag_us;
+      lag_initialized = true;
+    } else {
+      // Higher confidence frames update smooth_lag_us faster (alpha ~ 0.55)
+      float alpha = (conf >= 0.45f) ? 0.60f : 0.40f;
+      smooth_lag_us = alpha * raw_lag_us + (1.0f - alpha) * smooth_lag_us;
+    }
+  } else if (!is_active) {
+    lag_initialized = false;
+  }
+
+  float eval_lag_us = lag_initialized ? smooth_lag_us : raw_lag_us;
+
+  // Elevation angle (degrees)
+  float ratio = eval_lag_us / MAX_LAG_US;
+  if (ratio > 1.0f)  ratio = 1.0f;
+  if (ratio < -1.0f) ratio = -1.0f;
+  float elev_deg = asinf(ratio) * (180.0f / 3.14159265f);
+
+  // 6. Binary Classification (TDoA Primary + Front-Baffle Directivity Veto)
+  int owner = 0; // 0=other/silence, 1=owner
+  bool is_baffle_ok = (diff_db >= BAFFLE_MIN_DIFF_DB);
+
+  if (is_active && is_coherent) {
+    if (eval_lag_us >= OWNER_LAG_THRESH_US && raw_lag_us >= 32.0f && is_baffle_ok) {
+      owner_streak++;
+      other_streak = 0;
+      // Require either 2 consecutive Owner frames OR a very strong single frame (lag >= 52us & conf >= 0.38)
+      if (owner_streak >= 2 || (raw_lag_us >= 52.0f && conf >= 0.38f)) {
+        owner = 1;
+        hangover_state = 1;
+        hangover_frames = 2; // 100 ms hangover
+      } else {
+        owner = hangover_state;
+      }
+    } else {
+      other_streak++;
+      owner_streak = 0;
+      owner = 0;
+      hangover_state = 0;
+      hangover_frames = 2;
+    }
+    if (owner == 1) ownerFrames++; else otherFrames++;
+    totalFrames++;
+  } else if (is_active && hangover_frames > 0) {
+    hangover_frames--;
+    owner = hangover_state;
+    if (owner == 1) ownerFrames++; else otherFrames++;
+    totalFrames++;
+  } else {
+    hangover_frames = 0;
+    owner_streak = 0;
+    other_streak = 0;
+    owner = 0;
+  }
+
+  // 7. LED feedback (controls ONLY Green and Blue LEDs; Red is heartbeat in loop)
+  if (!is_active && hangover_frames == 0) {
+    digitalWrite(PIN_G, HIGH);
+    digitalWrite(PIN_B, HIGH);
+  } else if (owner == 1) {
+    digitalWrite(PIN_G, LOW);  // Green ON = OWNER
+    digitalWrite(PIN_B, HIGH);
+  } else if ((is_active && is_coherent) || (hangover_frames > 0 && hangover_state == 0)) {
+    digitalWrite(PIN_B, LOW);  // Blue ON = OTHER
+    digitalWrite(PIN_G, HIGH);
+  } else {
+    digitalWrite(PIN_G, HIGH);
+    digitalWrite(PIN_B, HIGH);
+  }
+
+  // 8. Write CSV telemetry (logs raw_lag_us so offline Python scripts see un-smoothed lag!)
+  writeCsvLine(now_ms, rms_f, rms_t, diff_db, raw_lag_us, conf, elev_deg, owner);
+
+  // 9. Serial output
+  Serial.printf("%lu,%.5f,%.5f,%.2f,%.1f,%.3f,%.1f,%d\n",
+                now_ms, rms_f, rms_t, diff_db, raw_lag_us, conf, elev_deg, owner);
+}
+
+// ---- Feed one stereo sample pair ----
+static void feedSample(int32_t raw_front, int32_t raw_top) {
+  // 1. Convert 24-bit left-justified I2S word to float [-1, +1]
+  float in_f = (float)(raw_front >> 8) / 8388608.0f;
+  float in_t = (float)(raw_top >> 8) / 8388608.0f;
+
+  // 2. 80 Hz high-pass filter for natural recorded WAV audio
+  hp_yf = (in_f - hp_xf) + HP_ALPHA * hp_yf; hp_xf = in_f;
+  hp_yt = (in_t - hp_xt) + HP_ALPHA * hp_yt; hp_xt = in_t;
+
+  // 3. TDoA Preprocessing Chain:
+  //    a) 300 Hz High-Pass (removes vowel fundamental boominess & body handling noise)
+  //    b) 4th-Order (2-stage) 3500 Hz Butterworth Low-Pass (crushes >6.15 kHz spatial aliasing)
+  float h3_f = hp300_f.process(hp_yf);
+  float h3_t = hp300_t.process(hp_yt);
+
+  float bp_f = lp3500_f2.process(lp3500_f1.process(h3_f));
+  float bp_t = lp3500_t2.process(lp3500_t1.process(h3_t));
+
+  buf_front[samp_idx] = bp_f;
+  buf_top[samp_idx]   = bp_t;
+
+  // 4. Store natural (80Hz HPF only) 16-bit PCM for stereo WAV (interleaved: L=Front, R=Top)
+  int32_t s_f = (int32_t)(hp_yf * 32767.0f);
+  int32_t s_t = (int32_t)(hp_yt * 32767.0f);
+  if (s_f > 32767)  s_f = 32767;
+  if (s_f < -32768) s_f = -32768;
+  if (s_t > 32767)  s_t = 32767;
+  if (s_t < -32768) s_t = -32768;
+  pcmBuf[pcmBufIdx++] = (int16_t)s_f;
+  pcmBuf[pcmBufIdx++] = (int16_t)s_t;
+
+  samp_idx++;
+  if (samp_idx >= WIN_SAMPLES) {
+    processWindow();
+
+    if (recOpen) {
+      size_t bytes = pcmBufIdx * 2;
+      if (wav.write((uint8_t*)pcmBuf, bytes) != bytes) {
+        // non-fatal write error
+      }
+      wavDataLen += bytes;
+    }
+
+    samp_idx = 0;
+    pcmBufIdx = 0;
+  }
+}
+
+// ---- Button state ----
+static bool btnDown = false;
+static unsigned long btnDownMs = 0;
+
+void setup() {
+  Serial.begin(115200);
+  unsigned long t0 = millis();
+  while (!Serial && millis() - t0 < 3000) { delay(10); }
+  Serial.println("# brain2v2 dual_mic_rec v3 â€” 48kHz TDoA owner-tagging recorder");
+  Serial.printf("# baseline=%.1fmm max_lag=%.1fus (+-%.2f samples)\n",
+                BASELINE_M*1000, MAX_LAG_US, MAX_LAG_US / SAMPLE_T_US);
+  Serial.printf("# owner threshold: lag >= +%.1fus, conf >= %.2f (Whitened Bandpass 300-3500 Hz)\n",
+                OWNER_LAG_THRESH_US, OWNER_CONF_THRESH);
+
+  pinMode(PIN_BTN, INPUT_PULLUP);
+  pinMode(PIN_R, OUTPUT);
+  pinMode(PIN_G, OUTPUT);
+  pinMode(PIN_B, OUTPUT);
+  ledOff();
+
+  // Initialize Bandpass Biquad Filter Coefficients (Butterworth @ 48 kHz)
+  hp300_f.init(0.972614f, -1.945228f, 0.972614f, -1.944478f, 0.945978f);
+  hp300_t.init(0.972614f, -1.945228f, 0.972614f, -1.944478f, 0.945978f);
+  lp3500_f1.init(0.039279f, 0.078558f, 0.039279f, -1.366408f, 0.523525f);
+  lp3500_t1.init(0.039279f, 0.078558f, 0.039279f, -1.366408f, 0.523525f);
+  lp3500_f2.init(0.039279f, 0.078558f, 0.039279f, -1.366408f, 0.523525f);
+  lp3500_t2.init(0.039279f, 0.078558f, 0.039279f, -1.366408f, 0.523525f);
+
+  // SD mount
+  sdSPI.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
+  if (!SD.begin(SD_CS, sdSPI, 4000000)) {
+    Serial.println("# ERROR: SD mount failed");
+    while (1) { digitalWrite(PIN_R, LOW); delay(1000); Serial.println("# halted: no SD"); }
+  }
+  Serial.println("# ok: SD mounted");
+
+  // I2S: 48 kHz stereo
+  i2s.setPins(I2S_SCK, I2S_WS, -1, I2S_SD);
+  if (!i2s.begin(I2S_MODE_STD, RATE, I2S_DATA_BIT_WIDTH_32BIT,
+                 I2S_SLOT_MODE_STEREO, I2S_STD_SLOT_BOTH)) {
+    Serial.println("# ERROR: I2S 48kHz stereo init failed");
+    while (1) { digitalWrite(PIN_R, LOW); delay(1000); Serial.println("# halted: i2s"); }
+  }
+
+  // Ambient self-test (2s)
+  int32_t tb[256];
+  double sf = 0, st = 0; long cnt = 0;
+  unsigned long t1 = millis();
+  while (millis() - t1 < 2000) {
+    size_t n = i2s.readBytes((char*)tb, sizeof(tb)) / 4;
+    for (size_t i = 0; i+1 < n; i += 2) {
+      double a = (tb[i] >> 8) / 8388608.0;
+      double b = (tb[i+1] >> 8) / 8388608.0;
+      sf += a*a; st += b*b; cnt++;
+    }
+  }
+  double af = cnt > 0 ? sqrt(sf/cnt) : 0;
+  double at = cnt > 0 ? sqrt(st/cnt) : 0;
+  Serial.printf("# ambient_front=%.6f %s\n", af, af < 0.0001 ? "SILENT!" : "ok");
+  Serial.printf("# ambient_top=%.6f %s\n",   at, at < 0.0001 ? "SILENT!" : "ok");
+  if (af >= 0.0001 && at >= 0.0001) {
+    Serial.println("# ok: BOTH mics alive");
+    for (int k = 0; k < 2; k++) { digitalWrite(PIN_G, LOW); delay(100); ledOff(); delay(100); }
+  }
+
+  bootRepair();
+  fileSeq = nextIndex();
+  lastBeatMs = millis();
+
+  // Auto-start recording on boot
+  openRec();
+  Serial.println("# auto-recording started. Green=Owner, Blue=Other. Red pulse=alive.");
+}
+
+void loop() {
+  int32_t raw[256];
+  size_t n = i2s.readBytes((char*)raw, sizeof(raw)) / 4;
+  unsigned long now = millis();
+
+  for (size_t i = 0; i+1 < n; i += 2) {
+    feedSample(raw[i], raw[i+1]);
+  }
+
+  if (recOpen) {
+    if (now - lastSafeMs > SAFE_MS) safeCheckpoint(now);
+    if (now - lastReopenMs > REOPEN_MS) reopenRec(now);
+    if (now - wavStartMs > ROTATE_MS) {
+      closeRec("rotate");
+      openRec();
+    }
+  }
+
+  // Button: single press toggles record/stop
+  bool down = (digitalRead(PIN_BTN) == LOW);
+  if (down && !btnDown) { btnDown = true; btnDownMs = now; }
+  else if (!down && btnDown) {
+    btnDown = false;
+    if (now - btnDownMs >= 50) {
+      if (recOpen) {
+        closeRec("button");
+        ledOff();
+        for (int k = 0; k < 3; k++) { digitalWrite(PIN_R, LOW); delay(80); ledOff(); delay(80); }
+        Serial.println("# stopped. press = record");
+      } else {
+        openRec();
+        Serial.println("# recording. Green=Owner, Blue=Other. press = stop");
+      }
+    }
+  }
+
+  // LED base state: Red alive pulse (150ms every 2000ms) when recording.
+  if (recOpen) {
+    if ((now % 2000) < 150) {
+      digitalWrite(PIN_R, LOW);
+    } else {
+      digitalWrite(PIN_R, HIGH);
+    }
+  }
+
+  if (now - lastBeatMs > 5000) {
+    lastBeatMs = now;
+    Serial.printf("# stat %s bytes=%lu owner=%lu other=%lu total=%lu\n",
+                  recOpen ? wavName : "idle",
+                  recOpen ? wavDataLen : 0, ownerFrames, otherFrames, totalFrames);
+  }
+}
+```
+
+================================================================================
+9. COMPLETE SOURCE CODE: tools/score_dual_mic.py
+================================================================================
+```python
+"""Brain2 v2 â€” Dual-mic 48 kHz TDoA Spatial Audio Scorer.
+
+Analyzes captures from:
+  1. Untethered SD card runs (`REC_XXXX.csv` from `firmware/dual_mic_rec/`)
+  2. Tethered live serial captures (`tools/log_serial.py --guide dual_mic`)
+
+Supports:
+  - 8-column TDoA binary format (dual_mic_rec: t_ms,rf,rt,diff_db,lag_us,conf,elev,owner)
+  - 9-column TDoA spatial format (dual_mic: t_ms,rf,rt,diff_db,lag_us,conf,elev,azim,s_class)
+  - 4-column legacy amplitude format
+
+Usage:
+    .venv\\Scripts\\python.exe tools\\score_dual_mic.py REC_0001_12345.csv
+    .venv\\Scripts\\python.exe tools\\score_dual_mic.py captures\\dual_mic_YYYYMMDD_HHMMSS.csv
+    .venv\\Scripts\\python.exe tools\\score_dual_mic.py --latest
+"""
+
+import argparse
+import glob
+import math
+import os
+import sys
+import wave
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+
+
+def parse_csv(path):
+    segments = []  # list of (label, list of sample dicts)
+    cur_label = "unmarked"
+    cur_samples = []
+
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("# mark "):
+                parts = line.split()
+                if len(parts) >= 3:
+                    if cur_samples:
+                        segments.append((cur_label, cur_samples))
+                        cur_samples = []
+                    cur_label = parts[2].lower()
+                continue
+            if line.startswith("#"):
+                continue
+
+            parts = [p.strip() for p in line.split(",")]
+            if parts[0].lstrip("-").isdigit():
+                try:
+                    if len(parts) >= 9:
+                        # 9-col tethered dual_mic schema
+                        sample = {
+                            "t_ms": int(parts[0]),
+                            "rf": float(parts[1]),
+                            "rt": float(parts[2]),
+                            "diff_db": float(parts[3]),
+                            "lag_us": float(parts[4]),
+                            "conf": float(parts[5]),
+                            "elev": float(parts[6]),
+                            "azim": float(parts[7]),
+                            "owner": 1 if int(parts[8]) == 1 else 0,
+                            "s_class": int(parts[8]),
+                            "format": "9col"
+                        }
+                        cur_samples.append(sample)
+                    elif len(parts) == 8:
+                        # 8-col SD card dual_mic_rec schema (owner is col 7)
+                        sample = {
+                            "t_ms": int(parts[0]),
+                            "rf": float(parts[1]),
+                            "rt": float(parts[2]),
+                            "diff_db": float(parts[3]),
+                            "lag_us": float(parts[4]),
+                            "conf": float(parts[5]),
+                            "elev": float(parts[6]),
+                            "azim": 0.0,
+                            "owner": int(parts[7]),
+                            "s_class": int(parts[7]),
+                            "format": "8col"
+                        }
+                        cur_samples.append(sample)
+                    elif len(parts) == 4:
+                        # 4-col legacy amplitude schema
+                        sample = {
+                            "t_ms": int(parts[0]),
+                            "rf": float(parts[1]),
+                            "rt": float(parts[2]),
+                            "diff_db": float(parts[3]),
+                            "lag_us": 0.0,
+                            "conf": 0.0,
+                            "elev": 0.0,
+                            "azim": 0.0,
+                            "owner": 1 if float(parts[3]) >= 3.0 else 0,
+                            "s_class": 1 if float(parts[3]) >= 3.0 else 0,
+                            "format": "4col"
+                        }
+                        cur_samples.append(sample)
+                except ValueError:
+                    continue
+
+    if cur_samples:
+        segments.append((cur_label, cur_samples))
+    return segments
+
+def analyze_wav_offline(wav_path, owner_lag_thresh_us=42.0):
+    """Run offline Pre-Emphasized Time-Domain TDoA vs FFT GCC-PHAT on a recorded 48kHz stereo WAV."""
+    print("\n" + "=" * 76)
+    print(f"OFFLINE RAW WAV DSP BENCHMARK (Time-Domain Whitened vs FFT GCC-PHAT): {Path(wav_path).name}")
+    print("=" * 76)
+
+    with wave.open(str(wav_path), "rb") as wf:
+        ch = wf.getnchannels()
+        rate = wf.getframerate()
+        n_frames = wf.getnframes()
+        raw_bytes = wf.readframes(n_frames)
+
+    if ch != 2 or rate != 48000:
+        print(f"  [SKIP] Expected 48kHz stereo WAV, got {rate} Hz, {ch} ch.")
+        return
+
+    # Unpack 16-bit stereo PCM: Ch0 = Front, Ch1 = Top
+    pcm = np.frombuffer(raw_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+    front = pcm[0::2]
+    top   = pcm[1::2]
+
+    win_size = 2400  # 50 ms @ 48 kHz
+    sub_size = 1200  # 25 ms @ 48 kHz
+    max_calc = 5     # compute [-5, +5] lags
+    max_peak = 4     # restrict peak picking to physical horizon [-4, +4] (+-81.2 us)
+    sample_t_us = 1e6 / rate
+    max_lag_us = 81.3
+
+    td_lags, gcc_lags = [], []
+    td_owner, gcc_owner = 0, 0
+    active_count = 0
+
+    from scipy.signal import lfilter
+
+    # 4th-order (2-stage) Butterworth Bandpass (300 Hz - 3500 Hz @ 48 kHz)
+    # Continuous filtering across the entire stream preserves filter state (matches ESP32 firmware)
+    hp_b = [0.972614, -1.945228, 0.972614]
+    hp_a = [1.0, -1.944478, 0.945978]
+    lp_b = [0.039279, 0.078558, 0.039279]
+    lp_a = [1.0, -1.366408, 0.523525]
+
+    bp_front = lfilter(lp_b, lp_a, lfilter(lp_b, lp_a, lfilter(hp_b, hp_a, front)))
+    bp_top   = lfilter(lp_b, lp_a, lfilter(lp_b, lp_a, lfilter(hp_b, hp_a, top)))
+
+    num_wins = len(front) // win_size
+    for w in range(num_wins):
+        f_win = front[w * win_size : (w + 1) * win_size]
+        t_win = top[w * win_size   : (w + 1) * win_size]
+
+        rms_f = np.sqrt(np.mean(f_win ** 2))
+        rms_t = np.sqrt(np.mean(t_win ** 2))
+        if max(rms_f, rms_t) < 0.003:
+            continue
+
+        active_count += 1
+
+        bp_f = bp_front[w * win_size : (w + 1) * win_size]
+        bp_t = bp_top[w * win_size   : (w + 1) * win_size]
+
+        # Select higher-energy 25ms sub-window
+        e0 = np.sum(bp_f[:sub_size]**2) + np.sum(bp_t[:sub_size]**2)
+        e1 = np.sum(bp_f[sub_size:]**2) + np.sum(bp_t[sub_size:]**2)
+        sf = bp_f[:sub_size] if e0 >= e1 else bp_f[sub_size:]
+        st = bp_t[:sub_size] if e0 >= e1 else bp_t[sub_size:]
+
+        # --- Method A: Time-Domain Bandpassed Cross-Correlation ---
+        r_lag = np.zeros(2 * max_calc + 1, dtype=np.float64)
+        for idx, k in enumerate(range(-max_calc, max_calc + 1)):
+            f_slice = sf[max_calc + k : sub_size - max_calc + k]
+            t_slice = st[max_calc     : sub_size - max_calc]
+            r_lag[idx] = np.dot(f_slice, t_slice)
+
+        # Restrict peak search strictly to physical horizon [-max_peak, +max_peak]
+        search_slice = r_lag[max_calc - max_peak : max_calc + max_peak + 1]
+        k_peak = int(np.argmax(search_slice)) - max_peak
+        k_idx = k_peak + max_calc
+        denom = np.sqrt(np.sum(sf**2) * np.sum(st**2)) + 1e-12
+        conf_td = r_lag[k_idx] / denom
+
+        tau_td = float(k_peak)
+        y0, y1, y2 = r_lag[k_idx - 1], r_lag[k_idx], r_lag[k_idx + 1]
+        div = y0 - 2.0 * y1 + y2
+        if abs(div) > 1e-9:
+            delta = 0.5 * (y0 - y2) / div
+            if -0.5 <= delta <= 0.5:
+                tau_td += delta
+        lag_td_us = np.clip(tau_td * sample_t_us, -max_lag_us, max_lag_us)
+        td_lags.append(lag_td_us)
+        if conf_td >= 0.28 and lag_td_us >= owner_lag_thresh_us:
+            td_owner += 1
+
+        # --- Method B: Band-Limited FFT GCC-PHAT on the same 25ms sub-window ---
+        # Stopband frequencies (<300 Hz and >3500 Hz) are zeroed out to prevent PHAT
+        # division from amplifying low-energy stopband noise into spatial aliasing!
+        n_fft = 2048
+        F_fft = np.fft.rfft(sf, n=n_fft)
+        T_fft = np.fft.rfft(st, n=n_fft)
+        # Cross-power spectrum: Front * conj(Top) so positive lag = Top hit first
+        G = F_fft * np.conj(T_fft)
+        freqs = np.fft.rfftfreq(n_fft, d=1.0 / rate)
+        band_mask = (freqs >= 300.0) & (freqs <= 3500.0)
+        G_phat = np.where(band_mask, G / (np.abs(G) + 1e-12), 0.0)
+        cc_phat = np.fft.irfft(G_phat, n=n_fft)
+        # Rearrange lags [-max_calc .. +max_calc]
+        cc_shifted = np.concatenate((cc_phat[-max_calc:], cc_phat[:max_calc + 1]))
+        g_search = cc_shifted[max_calc - max_peak : max_calc + max_peak + 1]
+        g_peak = int(np.argmax(g_search)) - max_peak
+        g_idx = g_peak + max_calc
+        tau_gcc = float(g_peak)
+        y0, y1, y2 = cc_shifted[g_idx - 1], cc_shifted[g_idx], cc_shifted[g_idx + 1]
+        div = y0 - 2.0 * y1 + y2
+        if abs(div) > 1e-9:
+            delta = 0.5 * (y0 - y2) / div
+            if -0.5 <= delta <= 0.5:
+                tau_gcc += delta
+        lag_gcc_us = np.clip(tau_gcc * sample_t_us, -max_lag_us, max_lag_us)
+        gcc_lags.append(lag_gcc_us)
+        if lag_gcc_us >= owner_lag_thresh_us:
+            gcc_owner += 1
+
+    if active_count > 0:
+        td_arr = np.array(td_lags)
+        gcc_arr = np.array(gcc_lags)
+        td_p10, td_p25, td_p50, td_p75, td_p90 = np.percentile(td_arr, [10, 25, 50, 75, 90])
+        gcc_p10, gcc_p25, gcc_p50, gcc_p75, gcc_p90 = np.percentile(gcc_arr, [10, 25, 50, 75, 90])
+
+        print(f"  Active 50ms Speech Frames Analyzed : {active_count}")
+        print(f"  [Method A] Firmware Bandpass TDoA  : Owner Tagged = {td_owner}/{active_count} ({td_owner/active_count*100:.1f}%) | Mean = {np.mean(td_lags):+6.1f} us")
+        print(f"             Percentiles [P10..P90]  : P10={td_p10:+5.1f} | P25={td_p25:+5.1f} | P50={td_p50:+5.1f} | P75={td_p75:+5.1f} | P90={td_p90:+5.1f} us")
+        print(f"  [Method B] Full 2048-pt GCC-PHAT   : Owner Tagged = {gcc_owner}/{active_count} ({gcc_owner/active_count*100:.1f}%) | Mean = {np.mean(gcc_lags):+6.1f} us")
+        print(f"             Percentiles [P10..P90]  : P10={gcc_p10:+5.1f} | P25={gcc_p25:+5.1f} | P50={gcc_p50:+5.1f} | P75={gcc_p75:+5.1f} | P90={gcc_p90:+5.1f} us")
+        diff_methods = np.mean(np.abs(td_arr - gcc_arr))
+        print(f"  Mean Absolute Lag Discrepancy      : {diff_methods:.2f} us")
+    print("=" * 76 + "\n")
+
+
+def score_unmarked_session(path, all_samples):
+    """Analyze untethered field recording from SD card without benchmark marks."""
+    p = Path(path)
+    total_frames = len(all_samples)
+    dur_s = (total_frames * 0.05) if total_frames > 0 else 0.0
+
+    wav_path = p.with_suffix(".wav")
+    has_wav = wav_path.exists()
+    wav_size_mb = (wav_path.stat().st_size / (1024 * 1024)) if has_wav else 0.0
+
+    json_path = p.with_suffix(".json")
+    has_json = json_path.exists()
+
+    # Determine noise floor from bottom 10% lowest energy frames
+    all_rms = [max(s["rf"], s["rt"]) for s in all_samples]
+    all_rms_sorted = sorted(all_rms)
+    floor_n = max(1, len(all_rms_sorted) // 10)
+    noise_floor = sum(all_rms_sorted[:floor_n]) / floor_n
+    speech_gate = max(0.0030, 2.2 * noise_floor)
+
+    active_samples = [s for s in all_samples if (s["rf"] >= speech_gate or s["rt"] >= speech_gate)]
+    silence_samples = [s for s in all_samples if (s["rf"] < speech_gate and s["rt"] < speech_gate)]
+
+    owner_active = [s for s in active_samples if s["owner"] == 1]
+    other_active = [s for s in active_samples if s["owner"] == 0]
+
+    print("\n" + "=" * 76)
+    print("UNTETHERED SD SESSION SUMMARY:")
+    print("=" * 76)
+    print(f"  Duration                 : {dur_s:.1f} s ({dur_s/60:.2f} min)")
+    print(f"  Total Telemetry Frames   : {total_frames} (at 20 Hz / 50ms)")
+    print(f"  Estimated Noise Floor    : {noise_floor:.5f} (speech gate: {speech_gate:.5f})")
+    print(f"  Active Speech Frames     : {len(active_samples)} ({len(active_samples)/max(1,total_frames)*100:.1f}%)")
+    print(f"  Quiet / Silence Frames   : {len(silence_samples)} ({len(silence_samples)/max(1,total_frames)*100:.1f}%)")
+
+    print("\n" + "-" * 76)
+    print("CLASSIFICATION BREAKDOWN (Active Speech Only):")
+    print("-" * 76)
+    n_act = max(1, len(active_samples))
+    print(f"  Owner Tagged (Green LED) : {len(owner_active):<5} ({len(owner_active)/n_act*100:5.1f}% of active speech)")
+    print(f"  Other / World (Blue LED) : {len(other_active):<5} ({len(other_active)/n_act*100:5.1f}% of active speech)")
+
+    if owner_active:
+        mean_lag_o = sum(s["lag_us"] for s in owner_active) / len(owner_active)
+        mean_elev_o = sum(s["elev"] for s in owner_active) / len(owner_active)
+        mean_conf_o = sum(s["conf"] for s in owner_active) / len(owner_active)
+        mean_db_o = sum(s["diff_db"] for s in owner_active) / len(owner_active)
+        print(f"\n  Owner Speech Metrics     : Avg Lag = {mean_lag_o:+6.1f} us | Avg Elev = {mean_elev_o:+5.1f} deg | Avg Conf = {mean_conf_o:.2f} | Avg Delta-dB = {mean_db_o:+5.1f} dB")
+    if other_active:
+        mean_lag_x = sum(s["lag_us"] for s in other_active) / len(other_active)
+        mean_elev_x = sum(s["elev"] for s in other_active) / len(other_active)
+        mean_conf_x = sum(s["conf"] for s in other_active) / len(other_active)
+        mean_db_x = sum(s["diff_db"] for s in other_active) / len(other_active)
+        print(f"  Other Speech Metrics     : Avg Lag = {mean_lag_x:+6.1f} us | Avg Elev = {mean_elev_x:+5.1f} deg | Avg Conf = {mean_conf_x:.2f} | Avg Delta-dB = {mean_db_x:+5.1f} dB")
+
+    if owner_active and other_active:
+        timing_gap = (sum(s["lag_us"] for s in owner_active) / len(owner_active)) - (sum(s["lag_us"] for s in other_active) / len(other_active))
+        print(f"\n  --> Measured TDoA Timing Separation Gap: {timing_gap:+6.1f} us")
+
+    # Lag Percentiles (10th, 25th, 50th, 75th, 90th)
+    print("\n" + "-" * 76)
+    print("LAG PERCENTILES (Active Speech Only):")
+    print("-" * 76)
+    all_lags = np.array([s["lag_us"] for s in active_samples])
+    if len(all_lags) > 0:
+        ap10, ap25, ap50, ap75, ap90 = np.percentile(all_lags, [10, 25, 50, 75, 90])
+        print(f"  All Active Speech ({len(all_lags):<4} frames) : Mean={np.mean(all_lags):+5.1f} us | P10={ap10:+5.1f} | P25={ap25:+5.1f} | P50={ap50:+5.1f} | P75={ap75:+5.1f} | P90={ap90:+5.1f} us")
+    if owner_active:
+        o_lags = np.array([s["lag_us"] for s in owner_active])
+        op10, op25, op50, op75, op90 = np.percentile(o_lags, [10, 25, 50, 75, 90])
+        print(f"  Owner Tagged     ({len(o_lags):<4} frames) : Mean={np.mean(o_lags):+5.1f} us | P10={op10:+5.1f} | P25={op25:+5.1f} | P50={op50:+5.1f} | P75={op75:+5.1f} | P90={op90:+5.1f} us")
+    if other_active:
+        x_lags = np.array([s["lag_us"] for s in other_active])
+        xp10, xp25, xp50, xp75, xp90 = np.percentile(x_lags, [10, 25, 50, 75, 90])
+        print(f"  Other / World    ({len(x_lags):<4} frames) : Mean={np.mean(x_lags):+5.1f} us | P10={xp10:+5.1f} | P25={xp25:+5.1f} | P50={xp50:+5.1f} | P75={xp75:+5.1f} | P90={xp90:+5.1f} us")
+
+    # Chronological Timeline Breakdown (5.0s Blocks)
+    print("\n" + "-" * 76)
+    print("CHRONOLOGICAL TIMELINE BREAKDOWN (5.0s Blocks):")
+    print("-" * 76)
+    print(f"{'Interval':<12} {'Active':<8} {'Front RMS':<11} {'Top RMS':<11} {'Delta-dB':<10} {'Mean Lag':<10} {'P50 Lag':<10} {'Owner %':<9} {'Verdict'}")
+    block_s = 5.0
+    for t0 in np.arange(0.0, dur_s, block_s):
+        t1 = min(dur_s, t0 + block_s)
+        blk = [s for s in active_samples if t0 <= (s['t_ms'] / 1000.0) < t1]
+        if not blk:
+            print(f"{t0:4.1f}-{t1:4.1f}s   0 fr     (Silence / Noise Floor)")
+            continue
+        rf = np.mean([s['rf'] for s in blk])
+        rt = np.mean([s['rt'] for s in blk])
+        db = np.mean([s['diff_db'] for s in blk])
+        b_lags = np.array([s['lag_us'] for s in blk])
+        o_cnt = sum(1 for s in blk if s['owner'] == 1)
+        pct = o_cnt / len(blk) * 100.0
+        v = "GREEN (OWNER)" if pct >= 50.0 else "BLUE (OTHER)"
+        print(f"{t0:4.1f}-{t1:4.1f}s   {len(blk):<4} fr   {rf:0.5f}     {rt:0.5f}     {db:+5.1f} dB   {np.mean(b_lags):+5.1f} us   {np.median(b_lags):+5.1f} us   {pct:5.1f}%    {v}")
+
+    print("\n" + "-" * 76)
+    print("AUDIO VERIFICATION PAIRING:")
+    print("-" * 76)
+    if has_wav:
+        print(f"  [FOUND] Synchronized Stereo Audio: {wav_path.name} ({wav_size_mb:.2f} MB)")
+        print("  Playback scheme for listening verification:")
+        print("    - LEFT Channel  : Front Mic (picks up world / partner sound)")
+        print("    - RIGHT Channel : Top Mic (picks up owner mouth proximity)")
+        print("  Listen with stereo headphones: owner speech will feel centered or bias right,")
+        print("  partner speech will bias left, confirming physical tagging accuracy by ear!")
+    else:
+        print(f"  [NOTICE] No matching WAV found alongside CSV (expected {wav_path.name}).")
+
+    if has_json:
+        print(f"  [FOUND] Sidecar Metadata: {json_path.name}")
+
+    print("=" * 76 + "\n")
+
+    if has_wav:
+        analyze_wav_offline(wav_path, owner_lag_thresh_us=42.0)
+
+    return True
+
+
+def score_run(path):
+    print("=" * 76)
+    print(f"DUAL-MIC 48 kHz TDoA SPATIAL ANALYSIS: {Path(path).name}")
+    print("=" * 76)
+
+    segments = parse_csv(path)
+    if not segments:
+        print("ERROR: No valid data found in CSV file.")
+        return False
+
+    all_samples = [s for _, samples in segments for s in samples]
+    if not all_samples:
+        print("ERROR: File contains no data rows.")
+        return False
+
+    has_tdoa = any(s.get("format") in ("8col", "9col") for s in all_samples)
+    fmt_desc = "8-column SD TDoA (Owner binary)" if any(s.get("format") == "8col" for s in all_samples) else \
+               ("9-column Live TDoA (Spatial Azimuth)" if has_tdoa else "4-column Amplitude Only")
+    print(f"Detected Format: {fmt_desc}")
+
+    # Check if there are benchmark markers
+    marked_labels = {lbl for lbl, _ in segments if lbl != "unmarked"}
+    if not marked_labels or marked_labels == {"unmarked"}:
+        # Untethered SD recording without live prompt markers
+        return score_unmarked_session(path, all_samples)
+
+    # Aggregate by canonical label
+    grouped = defaultdict(list)
+    for label, samples in segments:
+        canonical = label
+        if label.startswith("silence"):
+            canonical = "silence"
+        grouped[canonical].extend(samples)
+
+    # 1. Determine noise floor from silence
+    silence_samples = grouped.get("silence", [])
+    if silence_samples:
+        floor_front = math.sqrt(sum(s["rf"] ** 2 for s in silence_samples) / len(silence_samples))
+        floor_top = math.sqrt(sum(s["rt"] ** 2 for s in silence_samples) / len(silence_samples))
+    else:
+        floor_front = 0.001
+        floor_top = 0.001
+
+    speech_gate = max(0.0035, 2.2 * max(floor_front, floor_top))
+    print(f"Noise floor: Front={floor_front:0.5f}, Top={floor_top:0.5f} | Speech gate: {speech_gate:0.5f}\n")
+
+    stats = {}
+    if has_tdoa:
+        print(f"{'Segment':<10} {'Total':<6} {'Active':<8} {'Front RMS':<11} {'Top RMS':<11} {'Diff (dB)':<10} {'Lag (\u03bcs)':<10} {'Elev (\u00b0)':<10} {'Owner %'}")
+        print("-" * 88)
+    else:
+        print(f"{'Segment':<12} {'Total':<6} {'Active':<8} {'Front RMS':<12} {'Top RMS':<12} {'Diff (dB)':<10} {'Owner Tag %'}")
+        print("-" * 72)
+
+    for label in ["silence", "owner", "partner", "walk"]:
+        samples = grouped.get(label, [])
+        if not samples:
+            continue
+        total_n = len(samples)
+        # Active speech: either mic above speech gate
+        active = [s for s in samples if (s["rf"] >= speech_gate or s["rt"] >= speech_gate)]
+        eval_set = active if (label in ["owner", "partner"] and len(active) >= 5) else samples
+
+        mean_f = sum(s["rf"] for s in eval_set) / len(eval_set)
+        mean_t = sum(s["rt"] for s in eval_set) / len(eval_set)
+        mean_diff = sum(s["diff_db"] for s in eval_set) / len(eval_set)
+        mean_lag = sum(s["lag_us"] for s in eval_set) / len(eval_set)
+        mean_elev = sum(s["elev"] for s in eval_set) / len(eval_set)
+
+        # Classification as Owner:
+        # PURE TDoA / firmware tag:
+        if has_tdoa:
+            owner_tagged = sum(1 for s in eval_set if s.get("owner", 0) == 1)
+        else:
+            owner_tagged = sum(1 for s in eval_set if s["diff_db"] >= 3.0 and s["rt"] >= speech_gate)
+        tag_pct = (owner_tagged / len(eval_set)) * 100.0 if eval_set else 0.0
+
+        stats[label] = {
+            "total": total_n,
+            "active": len(eval_set),
+            "mean_f": mean_f,
+            "mean_t": mean_t,
+            "diff_db": mean_diff,
+            "lag_us": mean_lag,
+            "elev": mean_elev,
+            "tag_pct": tag_pct,
+        }
+
+        act_str = f"{len(eval_set)} ({len(eval_set)/total_n*100:.0f}%)" if label in ["owner", "partner"] else f"{total_n}"
+        if has_tdoa:
+            print(f"{label:<10} {total_n:<6} {act_str:<8} {mean_f:0.5f}     {mean_t:0.5f}     {mean_diff:+6.2f} dB  {mean_lag:+6.1f} us  {mean_elev:+5.1f}\u00b0     {tag_pct:5.1f}%")
+        else:
+            print(f"{label:<12} {total_n:<6} {act_str:<8} {mean_f:0.5f}      {mean_t:0.5f}      {mean_diff:+6.2f} dB   {tag_pct:5.1f}%")
+
+    print("-" * (88 if has_tdoa else 72))
+
+    # 2. Separation Gap calculation
+    if "owner" in stats and "partner" in stats:
+        owner_diff = stats["owner"]["diff_db"]
+        partner_diff = stats["partner"]["diff_db"]
+        gap_db = owner_diff - partner_diff
+
+        owner_lag = stats["owner"]["lag_us"]
+        partner_lag = stats["partner"]["lag_us"]
+        gap_lag = owner_lag - partner_lag
+
+        owner_recall = stats["owner"]["tag_pct"]
+        partner_fp = stats["partner"]["tag_pct"]
+        walk_fp = stats.get("walk", {}).get("tag_pct", 0.0)
+
+        print("\n" + "=" * 68)
+        print("KEY PERFORMANCE INDICATORS (TDoA Time-Delay Primary):")
+        if has_tdoa:
+            print(f"  Owner TDoA Arrival Lag           : {owner_lag:+6.1f} \u03bcs  (Top mic leads by +42 to +81 \u03bcs)")
+            print(f"  Partner TDoA Arrival Lag         : {partner_lag:+6.1f} \u03bcs  (Near 0 or negative)")
+            print(f"  --> TDoA TIMING SEPARATION GAP   : {gap_lag:+6.1f} \u03bcs  (Target: >= 30.0 \u03bcs)")
+        print(f"  Owner Loudness Differential (\u0394dB) : {owner_diff:+6.2f} dB  (Telemetry only, not used for tagging)")
+        print(f"  Partner Loudness Differential    : {partner_diff:+6.2f} dB  (Telemetry only, not used for tagging)")
+        print(f"  Owner Classification Recall      : {owner_recall:5.1f}%  (Target: >= 75%)")
+        print(f"  Partner False Positive Rate      : {partner_fp:5.1f}%  (Target: <= 15%)")
+        if "walk" in stats:
+            print(f"  Walk / Handling False Positives  : {walk_fp:5.1f}%  (Target: <= 15%)")
+
+        print("=" * 68)
+        print("VERDICT:")
+        if has_tdoa:
+            pass_cond = (gap_lag >= 30.0 and owner_recall >= 75.0 and partner_fp <= 15.0)
+            marginal_cond = (gap_lag >= 15.0 and owner_recall >= 60.0)
+        else:
+            pass_cond = (gap_db >= 6.0 and owner_recall >= 75.0 and partner_fp <= 15.0)
+            marginal_cond = (gap_db >= 3.0)
+
+        if pass_cond:
+            print(">> [PASS] 48 kHz TDoA SPATIAL ATTRIBUTION SUCCEEDS! <<")
+            print("  Physical acoustic arrival timing cleanly separates Owner from Other.")
+            print("  Firmware deterministically tags Owner without relying on loudness.")
+        elif marginal_cond:
+            print(">> [MARGINAL PASS] DIRECTIONAL SIGNAL PRESENT <<")
+            print("  TDoA delay separates but needs tighter physical alignment or threshold tuning.")
+        else:
+            print(">> [FAIL] INSUFFICIENT SEPARATION <<")
+            print("  Verify baseline distance (d=27.9mm), acoustic port openings, and L/R pin wiring.")
+        print("=" * 68 + "\n")
+        return pass_cond
+    else:
+        print("\nNote: Need both 'owner' and 'partner' segments to compute benchmark separation gap.")
+        return False
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Score dual-mic differential capture files.")
+    parser.add_argument("file", nargs="?", help="Path to capture CSV file (or SD card REC_XXXX.csv / REC_XXXX.wav)")
+    parser.add_argument("--latest", action="store_true", help="Score the newest capture CSV")
+    parser.add_argument("--from-wav", help="Path to 48kHz stereo WAV to run offline TDoA vs GCC-PHAT")
+    args = parser.parse_args()
+
+    if args.from_wav:
+        analyze_wav_offline(args.from_wav)
+        return 0
+
+    target = args.file
+    if target and target.lower().endswith(".wav"):
+        analyze_wav_offline(target)
+        return 0
+
+    if args.latest or not target:
+        candidates = []
+        candidates.extend(glob.glob("captures/*dual_mic*.csv"))
+        candidates.extend(glob.glob("captures/REC_*.csv"))
+        candidates.extend(glob.glob("tools/captures/*dual_mic*.csv"))
+        candidates.extend(glob.glob("tools/captures/REC_*.csv"))
+        candidates.extend(glob.glob("REC_*.csv"))
+        if not candidates:
+            print("No dual_mic capture files found. Specify path directly.")
+            return 1
+        candidates.sort(key=os.path.getmtime)
+        target = candidates[-1]
+
+    score_run(target)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
+```
+
+================================================================================
+10. COMPLETE SOURCE CODE: tools/generate_predictions.py
+================================================================================
+```python
+import json
+from pathlib import Path
+import numpy as np
+
+def analyze_turns_audio_time(csv_path):
+    rows = []
+    with open(csv_path, 'r', encoding='utf-8') as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith('#'): continue
+            p = [x.strip() for x in line.split(',')]
+            if len(p) >= 8 and p[0].lstrip('-').isdigit():
+                rows.append({
+                    'rf': float(p[1]),
+                    'rt': float(p[2]),
+                    'db': float(p[3]),
+                    'lag': float(p[4]),
+                    'conf': float(p[5]),
+                    'elev': float(p[6]),
+                    'owner': int(p[7])
+                })
+    if not rows: return []
+
+    # Noise floor from quietest 10%
+    all_rms = [max(r['rf'], r['rt']) for r in rows]
+    all_rms_sorted = sorted(all_rms)
+    floor_n = max(1, len(all_rms_sorted) // 10)
+    noise_floor = sum(all_rms_sorted[:floor_n]) / floor_n
+    speech_gate = max(0.0035, 2.2 * noise_floor)
+
+    # Label each window (50ms)
+    labeled = []
+    for w, r in enumerate(rows):
+        t_sec = w * 0.050
+        is_speech = (r['rf'] >= speech_gate or r['rt'] >= speech_gate)
+        labeled.append({
+            'w': w,
+            't_start': t_sec,
+            't_end': t_sec + 0.050,
+            'is_speech': is_speech,
+            **r
+        })
+
+    # Segment into turns (split on >= 300ms silence or clear speaker transition)
+    turns = []
+    cur_turn = []
+    sil_gap = 0
+    cur_speaker = None
+
+    for item in labeled:
+        if item['is_speech']:
+            spk = 'OWNER' if item['owner'] == 1 else 'OTHER'
+            if not cur_turn:
+                cur_turn.append(item)
+                cur_speaker = spk
+                sil_gap = 0
+            else:
+                if spk != cur_speaker and sil_gap >= 3:
+                    turns.append((cur_speaker, cur_turn))
+                    cur_turn = [item]
+                    cur_speaker = spk
+                    sil_gap = 0
+                else:
+                    cur_turn.append(item)
+                    sil_gap = 0
+        else:
+            if cur_turn:
+                sil_gap += 1
+                if sil_gap >= 6:  # 300ms silence -> close turn
+                    turns.append((cur_speaker, cur_turn))
+                    cur_turn = []
+                    cur_speaker = None
+                    sil_gap = 0
+    if cur_turn:
+        turns.append((cur_speaker, cur_turn))
+
+    turn_list = []
+    for idx, (spk_guess, t_frames) in enumerate(turns, 1):
+        if len(t_frames) < 2: continue  # skip single 50ms blips
+        t_start = t_frames[0]['t_start']
+        t_end = t_frames[-1]['t_end']
+        dur = round(t_end - t_start, 2)
+
+        lags = np.array([f['lag'] for f in t_frames])
+        dbs = np.array([f['db'] for f in t_frames])
+        confs = np.array([f['conf'] for f in t_frames])
+        owners = [f['owner'] for f in t_frames]
+
+        o_pct = round(sum(owners) / len(owners) * 100.0, 1)
+        final_spk = 'OWNER' if o_pct >= 50.0 else 'OTHER'
+        color = 'GREEN' if final_spk == 'OWNER' else 'BLUE'
+
+        m_s, s_s = int(t_start // 60), t_start % 60
+        m_e, s_e = int(t_end // 60), t_end % 60
+
+        turn_list.append({
+            'turn_id': idx,
+            'timeframe': f'{m_s:02d}:{s_s:04.1f} - {m_e:02d}:{s_e:04.1f}',
+            'start_s': round(t_start, 2),
+            'end_s': round(t_end, 2),
+            'duration_s': dur,
+            'predicted_speaker': final_spk,
+            'led_color': color,
+            'owner_agreement_pct': o_pct,
+            'mean_lag_us': round(float(np.mean(lags)), 1),
+            'p50_lag_us': round(float(np.median(lags)), 1),
+            'mean_diff_db': round(float(np.mean(dbs)), 1),
+            'mean_conf': round(float(np.mean(confs)), 2),
+            'active_frames': len(t_frames)
+        })
+    return turn_list
+
+def main():
+    results = {}
+    for name in ['REC_0007_2542', 'REC_0008_2548', 'REC_0009_2554', 'REC_0010_2561']:
+        csv_file = f'captures/field_20261019/{name}.csv'
+        t_list = analyze_turns_audio_time(csv_file)
+        results[name] = t_list
+        print(f'=== {name} ({len(t_list)} speech turns) ===')
+        for t in t_list:
+            print(f"  Turn {t['turn_id']:2d} | {t['timeframe']} ({t['duration_s']:4.1f}s) | {t['predicted_speaker']:<5} ({t['led_color']:<5}) | Lag: {t['mean_lag_us']:+5.1f}us (P50: {t['p50_lag_us']:+5.1f}us) | Delta-dB: {t['mean_diff_db']:+4.1f}dB | OwnerAgreement: {t['owner_agreement_pct']:5.1f}%")
+        print()
+
+    out_file = Path('captures/field_20261019/prediction_turns.json')
+    with open(out_file, 'w', encoding='utf-8') as f:
+        json.dump(results, f, indent=2)
+    print(f'Saved prediction turns JSON to {out_file.resolve()}')
+
+if __name__ == '__main__':
+    main()
+
+```
+
+================================================================================
+11. LATEST FIELD TESTS (REC_0007 TO REC_0010) & USER OBSERVATIONS
+================================================================================
+The user conducted untethered wearable field testing with firmware v3.
+Here are the user's explicit setup notes and observations:
+
+1. `REC_0007_2542` (Duration: 35.75s, 715 frames):
+   - User Note: "box was on table, full other".
+   - Telemetry Result: 63.4% Other (Blue). First 22s are 100% Blue (lags -33us to +37us).
+   - When the box is on a table, the top mic and front mic geometry relative to standing/seated
+     speakers is tilted differently than when worn on the chest.
+
+2. `REC_0008_2548` (Duration: 19.65s, 393 frames):
+   - User Note: "not sure about this one if i was wearing it or not, so ignore this test."
+   - Telemetry Result: 92.3% Other (Blue). Room speaker false-green was completely eliminated.
+
+3. `REC_0009_2554` (Duration: 52.10s, 1042 frames) -- THE DEFINITIVE TEST:
+   - User Timeline & Setup:
+     * 00:00 to 00:29: "i was only speaking" -> Detected perfectly as OWNER (Green) (84.5% - 91.5% Green, lag +75us to +81.2us).
+     * 00:29 to 00:39: "my friend spoke till 39th sec" -> Detected well as OTHER (Blue) (lag +31us to +45us, Delta-dB -0.6dB).
+     * 00:39 to 00:43: "i told him to get beside me and speak (i spoke until 43rd sec)" -> Detected as OWNER (Green).
+     * 00:43 to 00:45: "then he came beside me and said (for like 2 sec)" -> Scored as OWNER (Green)! [FALSE OWNER]
+     * 00:45 to 00:47: "then guided him again between 44th and 47th sec" -> Owner spoke. Detected as OWNER (Green).
+     * 00:47 to 00:48: "then he spoke for like 1 sec" -> Scored as OWNER (Green)! [FALSE OWNER]
+     * 00:48 to end: "and then i spoke the rest" -> Owner spoke. Detected as OWNER (Green).
+
+4. `REC_0010_2561` (Duration: 6.60s, 132 frames):
+   - User Note: "not sure about this one also, ignore this also."
+
+USER'S PRIMARY CONCLUSION & PHYSICAL FINDING:
+"my overall conclusion says that when someone of my height is speaking beside me its detecting owner only mostly."
+
+================================================================================
+12. DEEP PHYSICS & GEOMETRY BREAKDOWN: THE "PARTNER OF SAME HEIGHT STANDING BESIDE ME" PROBLEM
+================================================================================
+12.1 The Coordinate System & Geometric Baseline Vector
+Let the wearable pendant hang at the wearer's chest level:
+- Pendant height above ground: Y_pendant ~ 1.35 m.
+- Wearer's mouth height above ground: Y_owner ~ 1.55 m to 1.60 m.
+- Elevation of Owner's mouth relative to pendant: Delta_Y = +0.20 m (+20 cm directly above).
+- Forward offset of Owner's mouth: Delta_Z = +0.04 m (+4 cm forward of chest).
+- Horizontal offset of Owner's mouth: Delta_X = 0.00 m (centered along mid-sagittal body plane).
+
+Microphone Baseline Vector (from Front Mic to Top Mic):
+  vec{B} = (DX = +0.010 m, DY = +0.026 m, DZ = 0.000 m)
+  ||vec{B}|| = 0.02786 m = 27.86 mm.
+  tau_max = ||vec{B}|| / c = 81.22 us.
+
+Because DX = +10 mm, the baseline is tilted 21.04 degrees toward the wearer's right (+X axis).
+
+12.2 What Happens When a Friend of the Same Height Stands Beside the Wearer?
+Suppose a friend of the same height (~1.75 m tall) stands beside the wearer at a normal conversational
+distance (d_side = 0.6 m to 1.0 m):
+- Friend's mouth height above ground: Y_friend ~ 1.55 m to 1.60 m.
+- Elevation of Friend's mouth relative to the pendant:
+    Delta_Y_friend = Y_friend - Y_pendant = +0.20 m to +0.25 m (+20 to +25 cm)!
+- Distance in horizontal plane: R = sqrt(X^2 + Z^2) ~ 0.60 m.
+- Elevation Angle phi_friend above the pendant:
+    phi_friend = arctan(Delta_Y / R) = arctan(0.25 / 0.60) = 22.6 degrees!
+
+12.3 Theoretical Far-Field Arrival Delay Grid (tau in microseconds):
+Formula: tau = (vec{B} . hat{u}) / c * 1e6
+where hat{u} = (cos(phi) * sin(theta), sin(phi), cos(phi) * cos(theta))
+theta = Azimuth (-90 deg = wearer's Left, 0 deg = Front, +90 deg = wearer's Right)
+phi = Elevation above horizontal (-90 deg to +90 deg)
+
+Calculated Arrival Delay Table (tau_us):
+--------------------------------------------------------------------------------------
+Elevation (phi) \ Azimuth (theta) |  -90 deg (Left) |   0 deg (Front) |  +90 deg (Right)
+--------------------------------------------------------------------------------------
+   0 deg (Horizontal plane)        |     -29.2 us    |      +0.0 us    |     +29.2 us
+ +15 deg (Distant tall speaker)    |      -8.5 us    |     +19.6 us    |     +47.8 us
+ +25 deg (Friend @ 0.6m, same ht)  |      +5.6 us    |     +32.0 us    |     +58.5 us  <-- EXCEEDS +44us!
+ +35 deg (Friend leaning in @ 0.4m)|     +18.7 us    |     +43.5 us    |     +66.2 us  <-- EXCEEDS +44us!
+ +75 deg (Owner mouth @ 18cm)      |     +65.7 us    |     +73.2 us    |     +80.8 us
+ +90 deg (Directly overhead)       |     +75.8 us    |     +75.8 us    |     +75.8 us
+--------------------------------------------------------------------------------------
+
+12.4 THE ROOT CAUSE OF THE "BESIDE ME" FALSE-GREEN CLASSIFICATION:
+1. Positive Elevation of the Friend's Mouth:
+   Because the friend is the same height as the wearer, their mouth is 20-25 cm HIGHER than the pendant!
+   The sound wave travels downward toward the pendant, hitting the Top Mic BEFORE the Front Mic.
+   This vertical elevation alone adds +29.1 us to +40.1 us of positive arrival lag.
+2. Baseline Tilt (+X Axis Offset):
+   If the friend stands on the wearer's RIGHT (+X side), the 10 mm horizontal offset of the Front mic
+   adds ANOTHER +26.9 us of delay.
+   Total delay from a friend on the right: tau = +29.1 + +26.9 = +56.0 us to +58.5 us!
+3. Current Firmware Threshold:
+   In `dual_mic_rec.ino`, `OWNER_LAG_THRESH_US` was set to +44.0 us.
+   Because +58.5 us > +44.0 us, the friend speaking from the right side triggers the TDoA threshold!
+4. The Baffle Veto Was Ineffective Here:
+   The friend is standing to the SIDE, so both microphones are 90 degrees off-axis.
+   Neither microphone is shadowed by the front wall of the enclosure.
+   As seen in the telemetry, Delta-dB was -0.1 dB to +0.4 dB, which easily passed the `diff_db >= -2.0 dB` gate.
+
+12.5 The Distinguishing Physics: Owner vs. Beside-Speaker:
+Acoustic Property            | Owner (Wearer)                       | Beside Partner (Same Height @ 0.6m)
+-----------------------------|--------------------------------------|--------------------------------------
+Elevation Angle (phi)        | +75 deg to +88 deg (almost vertical) | +20 deg to +32 deg (shallow angle)
+Azimuth Angle (theta)        | ~0 deg (centered along chest midline)| +70 deg to +90 deg (to the side)
+Measured TDoA Arrival Lag    | +75.0 us to +81.2 us (pegged at max) | +50.0 us to +60.0 us
+Acoustic Wavefront           | Spherical near-field (r ~ 15 cm)     | Planar far-field (r ~ 60 to 100 cm)
+Geometric 1/r Attenuation    | d_front / d_top = 18cm / 15cm = 1.20 | d_front / d_top = 80.1cm / 80cm = 1.001
+Directivity & Port Exposure  | Top mic is 0 deg on-axis             | Both mics are ~90 deg off-axis
+Body Conduction & Torso      | Direct air path down chin/throat     | Torso/shoulder diffraction & reflection
+
+================================================================================
+13. COMPLETE UN-SUMMARIZED TELEMETRY TRACE (REC_0009_2554, 28.0s TO 52.0s)
+================================================================================
+Format: Audio_Time | Lag (us) | Elev (deg) | Diff (dB) | Corr_Conf | RMS_Front | RMS_Top | Firmware_Tag
+28.00s |   +81.2us |  +90.0deg | -0.91dB | 0.338 | 0.00224 | 0.00202 | OTHER
+28.05s |   +62.4us |  +50.2deg | +0.27dB | 0.682 | 0.00155 | 0.00160 | OTHER
+28.10s |   +14.6us |  +10.4deg | -3.40dB | 0.701 | 0.00208 | 0.00141 | OTHER
+28.15s |   +73.1us |  +64.1deg | -3.06dB | 0.542 | 0.00245 | 0.00172 | OTHER
+28.20s |   +81.2us |  +90.0deg | +2.13dB | 0.142 | 0.00194 | 0.00248 | OTHER
+28.25s |   +81.2us |  +90.0deg | -5.75dB | 0.621 | 0.00258 | 0.00133 | OTHER
+28.30s |   +79.3us |  +77.4deg | -1.31dB | 0.790 | 0.00177 | 0.00152 | OTHER
+28.35s |   +78.3us |  +74.6deg | -7.54dB | 0.423 | 0.00355 | 0.00149 | OTHER
+28.40s |   +81.2us |  +90.0deg | -3.05dB | 0.639 | 0.00220 | 0.00155 | OTHER
+28.45s |   +81.2us |  +90.0deg | +1.12dB | 0.955 | 0.01061 | 0.01207 | OWNER
+28.50s |   +81.2us |  +90.0deg | +0.92dB | 0.886 | 0.01207 | 0.01342 | OWNER
+28.55s |   +81.2us |  +90.0deg | +0.63dB | 0.902 | 0.00892 | 0.00959 | OWNER
+28.60s |   +12.7us |  +29.6deg | -0.22dB | 0.925 | 0.00560 | 0.00546 | OTHER
+28.65s |   +73.1us |  +64.1deg | +0.33dB | 0.833 | 0.00284 | 0.00296 | OTHER
+28.70s |   +64.8us |  +53.0deg | -1.95dB | 0.793 | 0.00220 | 0.00176 | OTHER
+28.75s |   +54.0us |  +41.6deg | -1.77dB | 0.810 | 0.00200 | 0.00163 | OTHER
+28.80s |   +65.9us |  +54.3deg | -4.90dB | 0.633 | 0.00246 | 0.00140 | OTHER
+28.85s |   +81.2us |  +90.0deg | -1.95dB | 0.777 | 0.00170 | 0.00136 | OTHER
+28.90s |   +74.1us |  +65.8deg | -2.52dB | 0.754 | 0.00142 | 0.00106 | OTHER
+28.95s |   +81.2us |  +90.0deg | -1.68dB | 0.743 | 0.00157 | 0.00129 | OTHER
+29.00s |   +81.2us |  +90.0deg | -0.84dB | 0.823 | 0.00139 | 0.00126 | OTHER
+29.05s |   +62.3us |  +50.1deg | -10.78dB | 0.324 | 0.00412 | 0.00119 | OTHER
+29.10s |   +55.3us |  +42.9deg | -3.16dB | 0.829 | 0.00211 | 0.00146 | OTHER
+29.15s |   +56.0us |  +43.5deg | -4.47dB | 0.716 | 0.00172 | 0.00103 | OTHER
+29.20s |   +67.3us |  +56.0deg | -6.45dB | 0.769 | 0.00217 | 0.00103 | OTHER
+29.25s |   +81.2us |  +90.0deg | -4.00dB | 0.824 | 0.00229 | 0.00145 | OTHER
+29.30s |   +81.2us |  +90.0deg | -1.96dB | 0.587 | 0.00150 | 0.00120 | OTHER
+29.35s |   +70.4us |  +60.1deg | -1.77dB | 0.864 | 0.00134 | 0.00109 | OTHER
+29.40s |   +81.2us |  +90.0deg | -1.84dB | 0.635 | 0.00131 | 0.00106 | OTHER
+29.45s |   +81.2us |  +90.0deg | -1.71dB | 0.727 | 0.00113 | 0.00093 | OTHER
+29.50s |   +81.2us |  +90.0deg | -1.60dB | 0.780 | 0.00128 | 0.00107 | OTHER
+29.55s |   +81.2us |  +90.0deg | -1.48dB | 0.723 | 0.00134 | 0.00113 | OTHER
+29.60s |   +81.2us |  +90.0deg | -1.89dB | 0.769 | 0.00158 | 0.00127 | OTHER
+29.65s |   +70.8us |  +60.7deg | -0.84dB | 0.795 | 0.00120 | 0.00109 | OTHER
+29.70s |   +72.5us |  +63.3deg | -5.59dB | 0.819 | 0.00203 | 0.00106 | OTHER
+29.75s |   +74.1us |  +65.8deg | -2.05dB | 0.786 | 0.00135 | 0.00107 | OTHER
+29.80s |   +14.2us |  +10.0deg | -1.32dB | 0.977 | 0.00666 | 0.00572 | OTHER
+29.85s |    +6.8us |   +6.9deg | -0.66dB | 0.983 | 0.00901 | 0.00836 | OTHER
+29.90s |   +30.5us |  +15.9deg | -1.13dB | 0.941 | 0.00648 | 0.00569 | OTHER
+29.95s |   +51.9us |  +39.8deg | -1.07dB | 0.870 | 0.00388 | 0.00343 | OTHER
+30.00s |   +81.2us |  +90.0deg | -1.18dB | 0.853 | 0.00224 | 0.00196 | OTHER
+30.05s |   +81.2us |  +90.0deg | -1.53dB | 0.728 | 0.00155 | 0.00130 | OTHER
+30.10s |   +81.2us |  +90.0deg | -0.10dB | 0.849 | 0.00238 | 0.00235 | OTHER
+30.15s |   +25.8us |  +18.5deg | +0.12dB | 0.991 | 0.02884 | 0.02924 | OTHER
+30.20s |   +14.0us |  +13.3deg | +0.77dB | 0.975 | 0.01758 | 0.01921 | OTHER
+30.25s |    -1.0us |   +4.8deg | +0.05dB | 0.933 | 0.00687 | 0.00691 | OTHER
+30.30s |   +23.0us |  +16.5deg | +0.43dB | 0.958 | 0.00370 | 0.00389 | OTHER
+30.35s |   +44.4us |  +33.2deg | -0.33dB | 0.971 | 0.01373 | 0.01321 | OTHER
+30.40s |   +76.0us |  +51.3deg | -0.01dB | 0.928 | 0.03396 | 0.03392 | OWNER
+30.45s |   +56.7us |  +47.0deg | +0.07dB | 0.873 | 0.02544 | 0.02564 | OWNER
+30.50s |   +64.5us |  +50.3deg | -0.36dB | 0.899 | 0.01271 | 0.01220 | OWNER
+30.55s |   +79.7us |  +63.7deg | -0.17dB | 0.909 | 0.01274 | 0.01249 | OWNER
+30.60s |   +81.2us |  +73.5deg | +0.88dB | 0.797 | 0.01400 | 0.01549 | OWNER
+30.65s |   +81.2us |  +79.6deg | -0.31dB | 0.847 | 0.01036 | 0.00999 | OWNER
+30.70s |   +22.4us |  +34.0deg | +0.08dB | 0.897 | 0.00647 | 0.00653 | OTHER
+30.75s |   +37.1us |  +27.2deg | -0.40dB | 0.935 | 0.00253 | 0.00241 | OTHER
+30.80s |   +24.5us |  +17.6deg | +0.10dB | 0.973 | 0.00503 | 0.00509 | OTHER
+30.85s |   +51.2us |  +29.9deg | -1.05dB | 0.955 | 0.01718 | 0.01522 | OTHER
+30.90s |   +39.5us |  +29.4deg | -0.62dB | 0.957 | 0.01369 | 0.01275 | OTHER
+30.95s |   +81.2us |  +52.8deg | -0.14dB | 0.915 | 0.00886 | 0.00872 | OWNER
+31.00s |   +81.2us |  +90.0deg | +1.24dB | 0.792 | 0.00320 | 0.00369 | OTHER
+31.05s |   +67.1us |  +55.7deg | -2.71dB | 0.904 | 0.00994 | 0.00728 | OTHER
+31.10s |   +50.6us |  +44.8deg | -1.82dB | 0.884 | 0.01427 | 0.01157 | OTHER
+31.15s |   +47.5us |  +39.3deg | -2.75dB | 0.921 | 0.02946 | 0.02147 | OTHER
+31.20s |   +36.9us |  +31.7deg | -1.41dB | 0.956 | 0.01673 | 0.01423 | OTHER
+31.25s |   +39.6us |  +30.2deg | -1.66dB | 0.975 | 0.01397 | 0.01154 | OTHER
+31.30s |   +60.6us |  +40.4deg | -1.11dB | 0.909 | 0.00664 | 0.00584 | OWNER
+31.35s |   +42.1us |  +34.8deg | -1.10dB | 0.935 | 0.00704 | 0.00620 | OWNER
+31.40s |   +10.5us |  +17.8deg | -0.82dB | 0.966 | 0.00899 | 0.00819 | OTHER
+31.45s |   +50.0us |  +29.5deg | +0.36dB | 0.913 | 0.00544 | 0.00567 | OTHER
+31.50s |   +35.1us |  +27.1deg | -1.16dB | 0.954 | 0.01694 | 0.01483 | OTHER
+31.55s |   +35.5us |  +26.4deg | -2.02dB | 0.914 | 0.01675 | 0.01327 | OTHER
+31.60s |   +65.2us |  +41.2deg | -1.01dB | 0.875 | 0.00635 | 0.00565 | OWNER
+31.65s |   +22.4us |  +16.0deg | -1.63dB | 0.855 | 0.00378 | 0.00313 | OTHER
+31.70s |   +52.5us |  +40.3deg | -2.13dB | 0.858 | 0.00223 | 0.00174 | OTHER
+31.75s |   +81.2us |  +90.0deg | -1.86dB | 0.639 | 0.00165 | 0.00133 | OTHER
+31.80s |   +70.9us |  +60.9deg | -3.13dB | 0.713 | 0.00179 | 0.00125 | OTHER
+31.85s |   +81.2us |  +90.0deg | -4.34dB | 0.709 | 0.00208 | 0.00126 | OTHER
+31.90s |   +43.5us |  +32.4deg | -6.24dB | 0.711 | 0.00237 | 0.00116 | OTHER
+31.95s |   +69.7us |  +59.0deg | -2.82dB | 0.844 | 0.00157 | 0.00114 | OTHER
+32.00s |   +59.7us |  +47.3deg | -0.83dB | 0.809 | 0.00117 | 0.00106 | OTHER
+32.05s |   +54.8us |  +42.4deg | -0.08dB | 0.777 | 0.00146 | 0.00144 | OTHER
+32.10s |   +42.5us |  +31.6deg | -1.44dB | 0.352 | 0.00409 | 0.00347 | OTHER
+32.15s |   +33.7us |  +24.5deg | +0.52dB | 0.960 | 0.01771 | 0.01880 | OTHER
+32.20s |   +54.3us |  +34.5deg | -0.11dB | 0.950 | 0.01742 | 0.01719 | OWNER
+32.25s |   +70.3us |  +48.3deg | -0.18dB | 0.951 | 0.00982 | 0.00962 | OWNER
+32.30s |   +56.5us |  +45.7deg | -0.00dB | 0.942 | 0.01781 | 0.01780 | OWNER
+32.35s |   +50.0us |  +41.0deg | -0.31dB | 0.855 | 0.02579 | 0.02488 | OWNER
+32.40s |   +46.5us |  +37.3deg | -0.92dB | 0.865 | 0.02751 | 0.02474 | OWNER
+32.45s |   +81.2us |  +57.4deg | -1.39dB | 0.782 | 0.00931 | 0.00793 | OWNER
+32.50s |   +74.0us |  +62.1deg | -0.13dB | 0.925 | 0.01200 | 0.01182 | OWNER
+32.55s |   +59.8us |  +52.7deg | -0.46dB | 0.941 | 0.01005 | 0.00953 | OWNER
+32.60s |   +39.4us |  +29.1deg | +0.46dB | 0.770 | 0.00350 | 0.00369 | OTHER
+32.65s |   +25.5us |  +18.3deg | -0.35dB | 0.961 | 0.01452 | 0.01395 | OTHER
+32.70s |   +38.0us |  +23.9deg | -0.93dB | 0.926 | 0.01102 | 0.00990 | OTHER
+32.75s |   +25.0us |  +20.3deg | -0.34dB | 0.953 | 0.01745 | 0.01678 | OTHER
+32.80s |   +50.8us |  +31.0deg | -2.72dB | 0.921 | 0.02676 | 0.01957 | OTHER
+32.85s |   +60.2us |  +40.6deg | -1.39dB | 0.864 | 0.01415 | 0.01206 | OWNER
+32.90s |   +18.6us |  +23.4deg | -1.03dB | 0.974 | 0.01441 | 0.01280 | OTHER
+32.95s |   +67.2us |  +40.9deg | -0.23dB | 0.936 | 0.01102 | 0.01073 | OWNER
+33.00s |   +46.9us |  +35.3deg | -1.13dB | 0.944 | 0.00397 | 0.00348 | OTHER
+33.05s |   +81.2us |  +90.0deg | -2.37dB | 0.806 | 0.00182 | 0.00138 | OTHER
+33.10s |   +81.2us |  +90.0deg | -4.36dB | 0.575 | 0.00216 | 0.00131 | OTHER
+33.15s |   +66.9us |  +55.5deg | -0.67dB | 0.748 | 0.00138 | 0.00127 | OTHER
+33.20s |   +81.2us |  +90.0deg | -0.91dB | 0.827 | 0.00122 | 0.00110 | OTHER
+33.25s |   +72.8us |  +63.7deg | -0.08dB | 0.872 | 0.00277 | 0.00275 | OTHER
+33.30s |   +40.6us |  +30.0deg | -0.51dB | 0.970 | 0.01211 | 0.01142 | OTHER
+33.35s |   +54.6us |  +37.1deg | -0.08dB | 0.976 | 0.01556 | 0.01542 | OWNER
+33.40s |   +81.2us |  +57.3deg | -0.10dB | 0.871 | 0.00606 | 0.00599 | OWNER
+33.45s |   +41.8us |  +40.2deg | -0.26dB | 0.952 | 0.01307 | 0.01269 | OWNER
+33.50s |   +32.3us |  +29.8deg | +0.22dB | 0.926 | 0.01301 | 0.01335 | OTHER
+33.55s |   +33.5us |  +26.5deg | +0.67dB | 0.933 | 0.00533 | 0.00576 | OTHER
+33.60s |    +9.8us |   +6.9deg | +0.36dB | 0.891 | 0.00301 | 0.00314 | OTHER
+33.65s |   +14.4us |  +10.2deg | -3.16dB | 0.755 | 0.00381 | 0.00265 | OTHER
+33.70s |   +51.5us |  +39.4deg | -1.31dB | 0.820 | 0.00638 | 0.00549 | OTHER
+33.75s |   +37.0us |  +31.8deg | -0.98dB | 0.975 | 0.02262 | 0.02020 | OTHER
+33.80s |   +33.2us |  +27.1deg | -0.78dB | 0.925 | 0.01011 | 0.00924 | OTHER
+33.85s |   +80.3us |  +50.9deg | +0.01dB | 0.963 | 0.02109 | 0.02111 | OWNER
+33.90s |   +76.6us |  +61.2deg | -0.26dB | 0.850 | 0.00695 | 0.00674 | OWNER
+33.95s |   +53.8us |  +41.5deg | -0.05dB | 0.940 | 0.00439 | 0.00437 | OTHER
+34.00s |   +49.7us |  +37.7deg | -0.62dB | 0.971 | 0.01048 | 0.00976 | OWNER
+34.05s |   +38.3us |  +31.9deg | -0.65dB | 0.964 | 0.02375 | 0.02205 | OTHER
+34.10s |   +47.6us |  +34.2deg | -0.82dB | 0.959 | 0.01978 | 0.01801 | OTHER
+34.15s |   +44.9us |  +33.8deg | +0.22dB | 0.928 | 0.00710 | 0.00729 | OWNER
+34.20s |   +27.8us |  +20.0deg | -1.89dB | 0.831 | 0.00447 | 0.00360 | OTHER
+34.25s |    +9.2us |   +6.5deg | -0.49dB | 0.976 | 0.01245 | 0.01178 | OTHER
+34.30s |   -11.1us |   -2.1deg | -0.03dB | 0.979 | 0.00730 | 0.00728 | OTHER
+34.35s |    -6.0us |   -4.3deg | -0.25dB | 0.867 | 0.00320 | 0.00311 | OTHER
+34.40s |   -22.6us |  -16.2deg | -0.84dB | 0.805 | 0.00250 | 0.00227 | OTHER
+34.45s |   -27.6us |  -19.9deg | +0.35dB | 0.717 | 0.00172 | 0.00179 | OTHER
+34.50s |   +22.8us |  +16.3deg | -9.15dB | 0.499 | 0.00332 | 0.00116 | OTHER
+34.55s |   +73.4us |  +64.7deg | -4.21dB | 0.748 | 0.00226 | 0.00139 | OTHER
+34.60s |   +81.2us |  +90.0deg | -2.59dB | 0.753 | 0.00160 | 0.00119 | OTHER
+34.65s |   +81.2us |  +90.0deg | -3.88dB | 0.776 | 0.00166 | 0.00106 | OTHER
+34.70s |   +52.5us |  +40.3deg | -1.85dB | 0.876 | 0.00122 | 0.00098 | OTHER
+34.75s |   +50.0us |  +38.0deg | -2.72dB | 0.834 | 0.00162 | 0.00119 | OTHER
+34.80s |   +58.2us |  +45.8deg | -2.26dB | 0.790 | 0.00131 | 0.00101 | OTHER
+34.85s |   +72.4us |  +63.0deg | -0.75dB | 0.835 | 0.00113 | 0.00104 | OTHER
+34.90s |   +28.5us |  +20.5deg | -0.23dB | 0.865 | 0.00118 | 0.00115 | OTHER
+34.95s |   +43.7us |  +32.6deg | -0.50dB | 0.792 | 0.00124 | 0.00117 | OTHER
+35.00s |   +81.2us |  +90.0deg | -11.31dB | 0.120 | 0.00436 | 0.00119 | OTHER
+35.05s |   +81.2us |  +90.0deg | -5.00dB | 0.762 | 0.00207 | 0.00116 | OTHER
+35.10s |   +81.2us |  +90.0deg | -3.34dB | 0.625 | 0.00144 | 0.00098 | OTHER
+35.15s |   +81.2us |  +90.0deg | -4.64dB | 0.821 | 0.00200 | 0.00117 | OTHER
+35.20s |   +81.2us |  +90.0deg | -1.30dB | 0.658 | 0.00172 | 0.00148 | OTHER
+35.25s |   +81.2us |  +90.0deg | -0.19dB | 0.713 | 0.00148 | 0.00145 | OTHER
+35.30s |   +81.2us |  +90.0deg | -2.22dB | 0.750 | 0.00142 | 0.00110 | OTHER
+35.35s |   +81.2us |  +90.0deg | -1.38dB | 0.708 | 0.00146 | 0.00125 | OTHER
+35.40s |   +59.5us |  +47.1deg | -2.17dB | 0.813 | 0.00157 | 0.00122 | OTHER
+35.45s |   +55.6us |  +43.2deg | -2.18dB | 0.846 | 0.00141 | 0.00110 | OTHER
+35.50s |   +20.1us |  +14.3deg | -6.18dB | 0.584 | 0.00340 | 0.00167 | OTHER
+35.55s |   +25.8us |  +18.5deg | -0.88dB | 0.990 | 0.01284 | 0.01160 | OTHER
+35.60s |   +46.5us |  +34.9deg | -0.59dB | 0.948 | 0.00379 | 0.00354 | OTHER
+35.65s |   +12.4us |   +8.8deg | +0.11dB | 0.984 | 0.01602 | 0.01622 | OTHER
+35.70s |   +57.1us |  +28.9deg | -0.23dB | 0.928 | 0.01841 | 0.01792 | OTHER
+35.75s |   +51.9us |  +35.2deg | -0.39dB | 0.891 | 0.00936 | 0.00895 | OTHER
+35.80s |   +79.0us |  +76.5deg | -0.47dB | 0.907 | 0.00347 | 0.00329 | OTHER
+35.85s |   +81.2us |  +90.0deg | -0.26dB | 0.753 | 0.00265 | 0.00257 | OTHER
+35.90s |   +81.2us |  +90.0deg | -1.78dB | 0.720 | 0.00186 | 0.00152 | OTHER
+35.95s |   +62.6us |  +50.4deg | -2.79dB | 0.632 | 0.00182 | 0.00132 | OTHER
+36.00s |    +2.2us |   +1.5deg | -2.65dB | 0.422 | 0.00150 | 0.00110 | OTHER
+36.05s |    +5.7us |   +4.0deg | -5.10dB | 0.640 | 0.00216 | 0.00120 | OTHER
+36.10s |   +38.4us |  +28.2deg | -5.22dB | 0.743 | 0.00210 | 0.00115 | OTHER
+36.15s |   +53.9us |  +41.6deg | -4.29dB | 0.577 | 0.00167 | 0.00102 | OTHER
+36.20s |   +81.2us |  +90.0deg | -1.57dB | 0.702 | 0.00135 | 0.00113 | OTHER
+36.25s |    +1.0us |   +0.7deg | -6.11dB | 0.642 | 0.00212 | 0.00105 | OTHER
+36.30s |   +30.3us |  +21.9deg | -6.95dB | 0.664 | 0.00185 | 0.00083 | OTHER
+36.35s |   +81.2us |  +90.0deg | -3.47dB | 0.622 | 0.00147 | 0.00098 | OTHER
+36.40s |   +63.7us |  +51.7deg | -4.26dB | 0.566 | 0.00192 | 0.00118 | OTHER
+36.45s |   +44.7us |  +33.4deg | -0.71dB | 0.695 | 0.00127 | 0.00117 | OTHER
+36.50s |   +81.2us |  +90.0deg | -3.02dB | 0.578 | 0.00180 | 0.00127 | OTHER
+36.55s |   +81.2us |  +90.0deg | -2.66dB | 0.549 | 0.00157 | 0.00115 | OTHER
+36.60s |   +81.2us |  +90.0deg | -5.75dB | 0.440 | 0.00261 | 0.00135 | OTHER
+36.65s |   +81.2us |  +90.0deg | +1.59dB | 0.532 | 0.00148 | 0.00177 | OTHER
+36.70s |   +81.2us |  +90.0deg | -2.86dB | 0.548 | 0.00228 | 0.00164 | OTHER
+36.75s |   +42.5us |  +31.6deg | -3.30dB | 0.741 | 0.00236 | 0.00161 | OTHER
+36.80s |   +30.0us |  +21.7deg | -1.17dB | 0.509 | 0.00213 | 0.00186 | OTHER
+36.85s |   +43.0us |  +32.0deg | -0.53dB | 0.926 | 0.00546 | 0.00514 | OTHER
+36.90s |   +55.5us |  +43.1deg | -0.82dB | 0.863 | 0.00292 | 0.00266 | OTHER
+36.95s |   +35.1us |  +25.6deg | +0.03dB | 0.983 | 0.01400 | 0.01405 | OTHER
+37.00s |   +29.8us |  +23.1deg | +0.27dB | 0.970 | 0.01433 | 0.01477 | OTHER
+37.05s |    +1.4us |   +9.7deg | -0.82dB | 0.929 | 0.00926 | 0.00843 | OTHER
+37.10s |   +36.6us |  +19.7deg | -0.12dB | 0.950 | 0.00847 | 0.00835 | OTHER
+37.15s |   +23.3us |  +17.9deg | +0.05dB | 0.847 | 0.00548 | 0.00552 | OTHER
+37.20s |   +63.3us |  +51.2deg | -0.21dB | 0.872 | 0.00293 | 0.00286 | OTHER
+37.25s |    +5.6us |   +3.9deg | +0.36dB | 0.946 | 0.02111 | 0.02200 | OTHER
+37.30s |   -16.0us |   -5.2deg | -0.25dB | 0.932 | 0.02043 | 0.01985 | OTHER
+37.35s |    +4.5us |   -0.2deg | +0.07dB | 0.902 | 0.01480 | 0.01491 | OTHER
+37.40s |   +48.1us |  +20.7deg | +0.26dB | 0.913 | 0.00516 | 0.00532 | OTHER
+37.45s |   +32.7us |  +22.5deg | -0.31dB | 0.979 | 0.01117 | 0.01078 | OTHER
+37.50s |   +31.1us |  +22.5deg | +0.15dB | 0.967 | 0.01382 | 0.01405 | OTHER
+37.55s |   +12.1us |  +14.1deg | +0.39dB | 0.979 | 0.00856 | 0.00896 | OTHER
+37.60s |   +58.7us |  +32.1deg | +0.16dB | 0.937 | 0.01284 | 0.01308 | OTHER
+37.65s |   +61.0us |  +41.5deg | +0.33dB | 0.970 | 0.01202 | 0.01250 | OWNER
+37.70s |    +8.8us |  +19.3deg | -0.23dB | 0.958 | 0.00980 | 0.00955 | OTHER
+37.75s |   +35.3us |  +23.1deg | -0.34dB | 0.961 | 0.01811 | 0.01741 | OTHER
+37.80s |   +61.3us |  +37.6deg | -0.53dB | 0.927 | 0.00996 | 0.00937 | OWNER
+37.85s |   +66.1us |  +54.4deg | +0.18dB | 0.888 | 0.00347 | 0.00354 | OTHER
+37.90s |   +79.5us |  +78.2deg | -1.59dB | 0.812 | 0.00228 | 0.00190 | OTHER
+37.95s |   +81.2us |  +90.0deg | -0.61dB | 0.875 | 0.00133 | 0.00124 | OTHER
+38.00s |   +81.2us |  +90.0deg | -1.34dB | 0.818 | 0.00175 | 0.00150 | OTHER
+38.05s |   +81.2us |  +90.0deg | -0.84dB | 0.756 | 0.00136 | 0.00124 | OTHER
+38.10s |   +53.4us |  +41.1deg | -9.69dB | 0.601 | 0.00437 | 0.00143 | OTHER
+38.15s |   +81.2us |  +90.0deg | -5.02dB | 0.684 | 0.00244 | 0.00137 | OTHER
+38.20s |   +81.2us |  +90.0deg | -3.72dB | 0.790 | 0.00192 | 0.00125 | OTHER
+38.25s |   +81.2us |  +90.0deg | -2.20dB | 0.661 | 0.00169 | 0.00131 | OTHER
+38.30s |   +81.2us |  +90.0deg | -1.93dB | 0.756 | 0.00192 | 0.00153 | OTHER
+38.35s |   +81.2us |  +90.0deg | -4.28dB | 0.655 | 0.00198 | 0.00121 | OTHER
+38.40s |   +81.2us |  +90.0deg | -1.88dB | 0.773 | 0.00140 | 0.00113 | OTHER
+38.45s |   +69.7us |  +59.1deg | -4.46dB | 0.876 | 0.00203 | 0.00122 | OTHER
+38.50s |   +69.5us |  +58.8deg | -1.58dB | 0.821 | 0.00154 | 0.00129 | OTHER
+38.55s |   +64.1us |  +52.1deg | -7.77dB | 0.543 | 0.00319 | 0.00130 | OTHER
+38.60s |   +72.9us |  +63.9deg | -3.49dB | 0.778 | 0.00222 | 0.00149 | OTHER
+38.65s |   +35.7us |  +26.1deg | -4.68dB | 0.818 | 0.00238 | 0.00139 | OTHER
+38.70s |   +81.2us |  +90.0deg | -2.88dB | 0.742 | 0.00202 | 0.00145 | OTHER
+38.75s |   +55.8us |  +43.4deg | -1.11dB | 0.890 | 0.00274 | 0.00241 | OTHER
+38.80s |   +35.5us |  +25.9deg | -0.77dB | 0.948 | 0.00684 | 0.00626 | OTHER
+38.85s |   +11.4us |  +15.0deg | -0.27dB | 0.961 | 0.01041 | 0.01009 | OTHER
+38.90s |   +81.2us |  +44.7deg | -0.48dB | 0.901 | 0.00545 | 0.00516 | OWNER
+38.95s |   +19.7us |  +25.3deg | -0.28dB | 0.944 | 0.00672 | 0.00651 | OTHER
+39.00s |   +23.4us |  +20.1deg | +0.58dB | 0.914 | 0.01705 | 0.01824 | OTHER
+39.05s |   +67.3us |  +39.4deg | -0.56dB | 0.946 | 0.02045 | 0.01917 | OWNER
+39.10s |   +81.2us |  +58.6deg | -0.72dB | 0.822 | 0.01305 | 0.01201 | OWNER
+39.15s |   +67.2us |  +57.0deg | -0.20dB | 0.897 | 0.01820 | 0.01779 | OWNER
+39.20s |    +5.6us |  +22.1deg | -0.68dB | 0.911 | 0.00845 | 0.00782 | OTHER
+39.25s |   +75.1us |  +44.8deg | +0.50dB | 0.911 | 0.01371 | 0.01452 | OWNER
+39.30s |   +81.2us |  +61.9deg | +1.14dB | 0.932 | 0.01729 | 0.01972 | OWNER
+39.35s |   +81.2us |  +72.3deg | +2.18dB | 0.806 | 0.07271 | 0.09342 | OWNER
+39.40s |   +81.2us |  +78.9deg | +1.65dB | 0.901 | 0.07507 | 0.09073 | OWNER
+39.45s |   +81.2us |  +83.0deg | +0.87dB | 0.746 | 0.10634 | 0.11748 | OWNER
+39.50s |   +63.0us |  +59.6deg | +0.50dB | 0.861 | 0.02835 | 0.03002 | OWNER
+39.55s |   +81.2us |  +70.9deg | +1.99dB | 0.649 | 0.04603 | 0.05791 | OWNER
+39.60s |   +81.2us |  +78.0deg | +2.10dB | 0.749 | 0.04854 | 0.06180 | OWNER
+39.65s |   +81.2us |  +82.4deg | +0.03dB | 0.793 | 0.01872 | 0.01879 | OWNER
+39.70s |   +81.2us |  +85.2deg | +0.26dB | 0.919 | 0.09358 | 0.09643 | OWNER
+39.75s |   +81.2us |  +87.0deg | +1.43dB | 0.944 | 0.07985 | 0.09416 | OWNER
+39.80s |   +81.2us |  +88.1deg | +1.31dB | 0.774 | 0.10337 | 0.12023 | OWNER
+39.85s |   +81.2us |  +88.8deg | +0.87dB | 0.849 | 0.05451 | 0.06025 | OWNER
+39.90s |   +81.2us |  +89.2deg | +0.29dB | 0.599 | 0.02945 | 0.03045 | OWNER
+39.95s |   +81.2us |  +89.5deg | +1.24dB | 0.603 | 0.03915 | 0.04516 | OWNER
+40.00s |   +81.2us |  +89.7deg | +0.13dB | 0.857 | 0.01421 | 0.01442 | OWNER
+40.05s |   +81.2us |  +89.8deg | +1.64dB | 0.710 | 0.02302 | 0.02782 | OWNER
+40.10s |   +81.2us |  +89.9deg | +0.22dB | 0.864 | 0.00680 | 0.00698 | OWNER
+40.15s |   +81.2us |  +89.9deg | -0.39dB | 0.714 | 0.03661 | 0.03500 | OWNER
+40.20s |   +81.2us |  +90.0deg | -0.74dB | 0.743 | 0.03196 | 0.02936 | OWNER
+40.25s |   +81.2us |  +90.0deg | +0.30dB | 0.966 | 0.02719 | 0.02813 | OWNER
+40.30s |   +81.2us |  +90.0deg | +1.32dB | 0.960 | 0.03164 | 0.03681 | OWNER
+40.35s |   +81.2us |  +90.0deg | +0.50dB | 0.960 | 0.02381 | 0.02522 | OWNER
+40.40s |   +81.2us |  +90.0deg | +1.06dB | 0.899 | 0.02308 | 0.02607 | OWNER
+40.45s |   +81.2us |  +90.0deg | +0.68dB | 0.933 | 0.01275 | 0.01379 | OWNER
+40.50s |   +81.2us |  +90.0deg | +0.89dB | 0.768 | 0.01553 | 0.01721 | OWNER
+40.55s |   +81.2us |  +90.0deg | +1.59dB | 0.846 | 0.01128 | 0.01354 | OWNER
+40.60s |   +81.2us |  +90.0deg | +0.94dB | 0.901 | 0.01563 | 0.01741 | OWNER
+40.65s |   +81.2us |  +90.0deg | +1.30dB | 0.717 | 0.01556 | 0.01808 | OWNER
+40.70s |   +81.2us |  +90.0deg | +0.64dB | 0.815 | 0.02269 | 0.02443 | OWNER
+40.75s |   +81.2us |  +90.0deg | +0.43dB | 0.840 | 0.01484 | 0.01560 | OWNER
+40.80s |   +81.2us |  +90.0deg | +0.90dB | 0.925 | 0.02148 | 0.02381 | OWNER
+40.85s |   +81.2us |  +90.0deg | +1.09dB | 0.971 | 0.01509 | 0.01711 | OWNER
+40.90s |   +81.2us |  +90.0deg | +0.59dB | 0.974 | 0.03024 | 0.03235 | OWNER
+40.95s |   +76.4us |  +74.7deg | +1.43dB | 0.952 | 0.01537 | 0.01811 | OWNER
+41.00s |   +62.0us |  +49.8deg | -0.11dB | 0.859 | 0.00414 | 0.00409 | OTHER
+41.05s |   +81.2us |  +90.0deg | +1.59dB | 0.770 | 0.01287 | 0.01546 | OWNER
+41.10s |   +81.2us |  +90.0deg | +0.96dB | 0.849 | 0.01163 | 0.01298 | OWNER
+41.15s |   +81.2us |  +90.0deg | +1.04dB | 0.863 | 0.01103 | 0.01243 | OWNER
+41.20s |   +81.2us |  +90.0deg | +0.51dB | 0.847 | 0.01127 | 0.01195 | OWNER
+41.25s |   +81.2us |  +90.0deg | -0.10dB | 0.899 | 0.02497 | 0.02470 | OWNER
+41.30s |   +81.2us |  +90.0deg | +0.38dB | 0.899 | 0.01272 | 0.01328 | OWNER
+41.35s |   +81.2us |  +90.0deg | +0.75dB | 0.872 | 0.01520 | 0.01656 | OWNER
+41.40s |   +81.2us |  +90.0deg | +1.52dB | 0.843 | 0.01346 | 0.01603 | OWNER
+41.45s |   +81.2us |  +90.0deg | +1.79dB | 0.841 | 0.01325 | 0.01628 | OWNER
+41.50s |   +81.2us |  +90.0deg | +1.33dB | 0.947 | 0.01131 | 0.01319 | OWNER
+41.55s |   +81.2us |  +90.0deg | -0.45dB | 0.838 | 0.00558 | 0.00530 | OWNER
+41.60s |   +81.2us |  +90.0deg | +0.69dB | 0.941 | 0.00929 | 0.01006 | OWNER
+41.65s |   +81.2us |  +90.0deg | +1.27dB | 0.635 | 0.02749 | 0.03182 | OWNER
+41.70s |   +51.6us |  +51.4deg | -0.92dB | 0.872 | 0.00835 | 0.00751 | OWNER
+41.75s |   +81.2us |  +90.0deg | -2.33dB | 0.781 | 0.00427 | 0.00326 | OTHER
+41.80s |   +81.2us |  +90.0deg | +1.16dB | 0.768 | 0.01187 | 0.01356 | OWNER
+41.85s |   +28.6us |  +37.7deg | +0.12dB | 0.931 | 0.00667 | 0.00677 | OTHER
+41.90s |   +81.2us |  +90.0deg | -0.53dB | 0.665 | 0.00260 | 0.00245 | OTHER
+41.95s |   +81.2us |  +90.0deg | +1.18dB | 0.832 | 0.00780 | 0.00894 | OWNER
+42.00s |   +81.2us |  +90.0deg | +1.54dB | 0.895 | 0.01446 | 0.01725 | OWNER
+42.05s |   +81.2us |  +90.0deg | -0.13dB | 0.871 | 0.01604 | 0.01579 | OWNER
+42.10s |   +81.2us |  +90.0deg | -0.28dB | 0.935 | 0.01165 | 0.01129 | OWNER
+42.15s |   +81.2us |  +90.0deg | +0.61dB | 0.922 | 0.01122 | 0.01204 | OWNER
+42.20s |   +74.2us |  +71.5deg | -0.08dB | 0.886 | 0.00503 | 0.00499 | OWNER
+42.25s |   +81.2us |  +78.3deg | -0.46dB | 0.954 | 0.00906 | 0.00859 | OWNER
+42.30s |   +81.2us |  +82.6deg | +1.03dB | 0.883 | 0.00847 | 0.00954 | OWNER
+42.35s |   +81.2us |  +85.3deg | +0.34dB | 0.874 | 0.00996 | 0.01036 | OWNER
+42.40s |   +69.9us |  +66.2deg | +0.22dB | 0.880 | 0.00495 | 0.00507 | OWNER
+42.45s |   +44.7us |  +33.4deg | +0.26dB | 0.847 | 0.00379 | 0.00390 | OTHER
+42.50s |   +72.6us |  +63.4deg | -1.55dB | 0.644 | 0.00254 | 0.00212 | OTHER
+42.55s |   +56.2us |  +43.8deg | -4.78dB | 0.535 | 0.00277 | 0.00160 | OTHER
+42.60s |   +81.2us |  +90.0deg | -1.54dB | 0.422 | 0.00267 | 0.00224 | OTHER
+42.65s |   +16.1us |  +11.4deg | -3.16dB | 0.588 | 0.00341 | 0.00237 | OTHER
+42.70s |   +81.2us |  +90.0deg | +0.69dB | 0.465 | 0.00251 | 0.00271 | OTHER
+42.75s |   +81.2us |  +90.0deg | -2.76dB | 0.640 | 0.00233 | 0.00169 | OTHER
+42.80s |   +74.3us |  +66.1deg | -3.37dB | 0.701 | 0.00227 | 0.00154 | OTHER
+42.85s |   +25.4us |  +18.2deg | -3.74dB | 0.798 | 0.00238 | 0.00155 | OTHER
+42.90s |   +81.2us |  +90.0deg | -0.94dB | 0.721 | 0.00189 | 0.00170 | OTHER
+42.95s |   +80.6us |  +82.7deg | -2.58dB | 0.787 | 0.00222 | 0.00165 | OTHER
+43.00s |   +81.2us |  +90.0deg | -2.48dB | 0.694 | 0.00378 | 0.00284 | OTHER
+43.05s |   +81.2us |  +90.0deg | -0.11dB | 0.809 | 0.00672 | 0.00663 | OWNER
+43.10s |   +81.2us |  +90.0deg | -0.79dB | 0.852 | 0.01069 | 0.00976 | OWNER
+43.15s |   +81.2us |  +90.0deg | -0.70dB | 0.846 | 0.00739 | 0.00682 | OWNER
+43.20s |   +57.2us |  +44.8deg | +0.12dB | 0.746 | 0.00479 | 0.00486 | OTHER
+43.25s |   +42.4us |  +31.5deg | -1.63dB | 0.801 | 0.00300 | 0.00248 | OTHER
+43.30s |   -81.2us |  -90.0deg | +1.00dB | 0.259 | 0.00284 | 0.00319 | OTHER
+43.35s |   +81.2us |  +90.0deg | +0.88dB | 0.881 | 0.00512 | 0.00567 | OWNER
+43.40s |   +81.2us |  +90.0deg | +1.11dB | 0.799 | 0.00518 | 0.00588 | OWNER
+43.45s |   +81.2us |  +90.0deg | +1.62dB | 0.792 | 0.02073 | 0.02499 | OWNER
+43.50s |   +81.2us |  +90.0deg | +1.58dB | 0.697 | 0.01364 | 0.01637 | OWNER
+43.55s |   +81.2us |  +90.0deg | +1.07dB | 0.871 | 0.01090 | 0.01232 | OWNER
+43.60s |   +47.8us |  +48.9deg | +0.39dB | 0.957 | 0.01339 | 0.01401 | OWNER
+43.65s |   +81.2us |  +64.3deg | +0.45dB | 0.859 | 0.00547 | 0.00576 | OWNER
+43.70s |   +29.5us |  +35.4deg | +0.48dB | 0.971 | 0.01929 | 0.02039 | OTHER
+43.75s |   +29.7us |  +26.8deg | -0.11dB | 0.934 | 0.01654 | 0.01634 | OTHER
+43.80s |   +21.9us |  +20.0deg | -0.34dB | 0.960 | 0.01197 | 0.01150 | OTHER
+43.85s |   +23.5us |  +18.1deg | -0.86dB | 0.888 | 0.01667 | 0.01510 | OTHER
+43.90s |   +53.8us |  +31.4deg | -0.52dB | 0.918 | 0.01113 | 0.01049 | OTHER
+43.95s |   +73.2us |  +48.6deg | -0.93dB | 0.899 | 0.00922 | 0.00828 | OWNER
+44.00s |   +81.2us |  +64.1deg | -1.77dB | 0.861 | 0.01024 | 0.00835 | OWNER
+44.05s |   +57.2us |  +51.5deg | -0.87dB | 0.925 | 0.00647 | 0.00585 | OWNER
+44.10s |   +40.9us |  +30.2deg | -0.18dB | 0.832 | 0.00425 | 0.00416 | OTHER
+44.15s |   +53.1us |  +40.9deg | -1.08dB | 0.847 | 0.00290 | 0.00256 | OTHER
+44.20s |   +39.6us |  +29.2deg | -1.42dB | 0.893 | 0.00302 | 0.00256 | OTHER
+44.25s |   +39.4us |  +29.0deg | -0.82dB | 0.905 | 0.00204 | 0.00185 | OTHER
+44.30s |   +37.6us |  +27.6deg | -3.16dB | 0.822 | 0.00254 | 0.00176 | OTHER
+44.35s |   +62.4us |  +50.2deg | -1.55dB | 0.760 | 0.00167 | 0.00140 | OTHER
+44.40s |   +81.2us |  +90.0deg | -3.87dB | 0.634 | 0.00199 | 0.00128 | OTHER
+44.45s |   +23.3us |  +16.7deg | -2.84dB | 0.596 | 0.00200 | 0.00144 | OTHER
+44.50s |   +41.1us |  +30.4deg | -4.59dB | 0.390 | 0.00244 | 0.00144 | OTHER
+44.55s |   +81.2us |  +90.0deg | -2.74dB | 0.409 | 0.00201 | 0.00147 | OTHER
+44.60s |   +81.2us |  +90.0deg | -1.91dB | 0.496 | 0.00157 | 0.00126 | OTHER
+44.65s |   +56.9us |  +44.5deg | -1.50dB | 0.673 | 0.00208 | 0.00175 | OTHER
+44.70s |   +81.2us |  +90.0deg | -4.07dB | 0.237 | 0.00271 | 0.00170 | OTHER
+44.75s |   +81.2us |  +90.0deg | -1.79dB | 0.057 | 0.00260 | 0.00212 | OTHER
+44.80s |   +81.2us |  +90.0deg | +0.78dB | 0.840 | 0.01469 | 0.01608 | OWNER
+44.85s |   +81.2us |  +90.0deg | +1.94dB | 0.633 | 0.02011 | 0.02516 | OWNER
+44.90s |   +81.2us |  +90.0deg | +1.03dB | 0.845 | 0.01225 | 0.01379 | OWNER
+44.95s |   +81.2us |  +90.0deg | +1.03dB | 0.717 | 0.01844 | 0.02075 | OWNER
+45.00s |   +81.2us |  +90.0deg | +1.49dB | 0.755 | 0.02057 | 0.02441 | OWNER
+45.05s |   +81.2us |  +90.0deg | +1.86dB | 0.762 | 0.04435 | 0.05495 | OWNER
+45.10s |   +81.2us |  +90.0deg | +0.30dB | 0.928 | 0.01722 | 0.01783 | OWNER
+45.15s |   +81.2us |  +90.0deg | +1.55dB | 0.712 | 0.02573 | 0.03075 | OWNER
+45.20s |   +81.2us |  +90.0deg | +0.60dB | 0.742 | 0.00714 | 0.00765 | OWNER
+45.25s |   +81.2us |  +90.0deg | +0.25dB | 0.744 | 0.02673 | 0.02752 | OWNER
+45.30s |   +81.2us |  +90.0deg | +0.04dB | 0.346 | 0.04292 | 0.04313 | OWNER
+45.35s |   +81.2us |  +90.0deg | +0.63dB | 0.869 | 0.04324 | 0.04649 | OWNER
+45.40s |   +81.2us |  +90.0deg | +0.33dB | 0.912 | 0.03601 | 0.03740 | OWNER
+45.45s |   +81.2us |  +90.0deg | +1.03dB | 0.943 | 0.03499 | 0.03941 | OWNER
+45.50s |   +81.2us |  +90.0deg | +0.84dB | 0.858 | 0.01815 | 0.01999 | OWNER
+45.55s |   +81.2us |  +90.0deg | +1.36dB | 0.915 | 0.02766 | 0.03237 | OWNER
+45.60s |   +81.2us |  +90.0deg | -0.67dB | 0.795 | 0.03175 | 0.02938 | OWNER
+45.65s |   +81.2us |  +90.0deg | -0.17dB | 0.569 | 0.01888 | 0.01851 | OWNER
+45.70s |   +81.2us |  +90.0deg | +0.01dB | 0.719 | 0.01554 | 0.01556 | OWNER
+45.75s |   +81.2us |  +90.0deg | +0.40dB | 0.807 | 0.00786 | 0.00824 | OWNER
+45.80s |   +64.3us |  +52.4deg | -0.22dB | 0.829 | 0.00366 | 0.00357 | OTHER
+45.85s |   +42.0us |  +31.1deg | -0.40dB | 0.795 | 0.00231 | 0.00221 | OTHER
+45.90s |    +7.0us |   +5.0deg | -1.21dB | 0.746 | 0.00175 | 0.00152 | OTHER
+45.95s |   +41.7us |  +30.9deg | -6.69dB | 0.769 | 0.00321 | 0.00149 | OTHER
+46.00s |   +28.7us |  +20.7deg | -3.82dB | 0.744 | 0.00228 | 0.00147 | OTHER
+46.05s |   +43.0us |  +32.0deg | -4.68dB | 0.734 | 0.00206 | 0.00120 | OTHER
+46.10s |   +32.0us |  +23.2deg | -1.91dB | 0.770 | 0.00183 | 0.00147 | OTHER
+46.15s |   +45.3us |  +33.9deg | -0.77dB | 0.718 | 0.00204 | 0.00187 | OTHER
+46.20s |   +52.1us |  +39.9deg | -3.32dB | 0.640 | 0.00241 | 0.00165 | OTHER
+46.25s |   +81.2us |  +90.0deg | -0.94dB | 0.452 | 0.00204 | 0.00183 | OTHER
+46.30s |   +81.2us |  +90.0deg | +1.55dB | 0.811 | 0.02090 | 0.02498 | OWNER
+46.35s |   +81.2us |  +90.0deg | +1.09dB | 0.917 | 0.03344 | 0.03790 | OWNER
+46.40s |   +81.2us |  +90.0deg | +1.10dB | 0.891 | 0.06022 | 0.06832 | OWNER
+46.45s |   +81.2us |  +90.0deg | +0.92dB | 0.892 | 0.02056 | 0.02286 | OWNER
+46.50s |   +81.2us |  +90.0deg | +1.35dB | 0.725 | 0.03241 | 0.03788 | OWNER
+46.55s |   +81.2us |  +90.0deg | -0.17dB | 0.752 | 0.03681 | 0.03609 | OWNER
+46.60s |   +81.2us |  +90.0deg | +0.41dB | 0.885 | 0.02967 | 0.03110 | OWNER
+46.65s |   +81.2us |  +90.0deg | -1.99dB | 0.553 | 0.09629 | 0.07660 | OWNER
+46.70s |   +81.2us |  +90.0deg | +0.45dB | 0.517 | 0.05490 | 0.05782 | OWNER
+46.75s |   +61.2us |  +58.5deg | -0.41dB | 0.832 | 0.02366 | 0.02256 | OWNER
+46.80s |   +81.2us |  +70.2deg | +0.49dB | 0.769 | 0.06259 | 0.06618 | OWNER
+46.85s |   +63.3us |  +57.6deg | +0.30dB | 0.890 | 0.05197 | 0.05380 | OWNER
+46.90s |   +71.1us |  +59.7deg | +0.35dB | 0.922 | 0.06933 | 0.07218 | OWNER
+46.95s |   +81.2us |  +71.0deg | +0.60dB | 0.706 | 0.06846 | 0.07337 | OWNER
+47.00s |   +81.2us |  +78.0deg | +0.29dB | 0.791 | 0.08496 | 0.08786 | OWNER
+47.05s |    -8.4us |  +19.2deg | -0.19dB | 0.931 | 0.07445 | 0.07283 | OTHER
+47.10s |    -6.1us |   +5.0deg | -0.34dB | 0.933 | 0.06437 | 0.06189 | OTHER
+47.15s |   +54.9us |  +26.1deg | -0.11dB | 0.852 | 0.06752 | 0.06665 | OTHER
+47.20s |   +38.3us |  +27.3deg | +0.26dB | 0.878 | 0.08170 | 0.08421 | OTHER
+47.25s |   +25.3us |  +21.7deg | +0.02dB | 0.923 | 0.10576 | 0.10606 | OTHER
+47.30s |   +67.1us |  +40.1deg | -0.06dB | 0.917 | 0.08947 | 0.08889 | OWNER
+47.35s |   +47.3us |  +37.4deg | -0.23dB | 0.901 | 0.03884 | 0.03784 | OWNER
+47.40s |   +76.8us |  +54.1deg | +0.59dB | 0.885 | 0.01836 | 0.01965 | OWNER
+47.45s |   +51.4us |  +44.7deg | +0.88dB | 0.871 | 0.01501 | 0.01661 | OWNER
+47.50s |   +81.2us |  +61.8deg | +1.57dB | 0.823 | 0.00896 | 0.01074 | OWNER
+47.55s |   +81.2us |  +72.3deg | +0.59dB | 0.856 | 0.01995 | 0.02136 | OWNER
+47.60s |   +53.0us |  +50.6deg | +0.64dB | 0.872 | 0.01217 | 0.01310 | OWNER
+47.65s |   +81.2us |  +65.4deg | +1.53dB | 0.862 | 0.01531 | 0.01825 | OWNER
+47.70s |   +73.3us |  +64.9deg | +1.35dB | 0.955 | 0.02162 | 0.02524 | OWNER
+47.75s |   +81.2us |  +74.2deg | +1.46dB | 0.827 | 0.02005 | 0.02373 | OWNER
+47.80s |   +81.2us |  +80.0deg | +0.57dB | 0.873 | 0.01216 | 0.01300 | OWNER
+47.85s |   +81.2us |  +83.7deg | +0.92dB | 0.569 | 0.01470 | 0.01634 | OWNER
+47.90s |   +81.2us |  +86.0deg | -0.03dB | 0.696 | 0.01246 | 0.01241 | OWNER
+47.95s |   +81.2us |  +87.5deg | +1.60dB | 0.840 | 0.00843 | 0.01014 | OWNER
+48.00s |   +81.2us |  +88.4deg | +0.38dB | 0.905 | 0.00706 | 0.00738 | OWNER
+48.05s |   +81.2us |  +89.0deg | +0.41dB | 0.888 | 0.00478 | 0.00501 | OWNER
+48.10s |   +34.6us |  +25.2deg | -5.04dB | 0.823 | 0.00406 | 0.00227 | OTHER
+48.15s |   +81.2us |  +90.0deg | -4.27dB | 0.633 | 0.00217 | 0.00133 | OTHER
+48.20s |   +81.2us |  +90.0deg | -1.47dB | 0.757 | 0.00177 | 0.00149 | OTHER
+48.25s |   +81.2us |  +90.0deg | -1.06dB | 0.708 | 0.00146 | 0.00129 | OTHER
+48.30s |   +15.2us |  +10.8deg | -0.82dB | 0.780 | 0.00157 | 0.00143 | OTHER
+48.35s |   +54.7us |  +42.4deg | -0.41dB | 0.735 | 0.00135 | 0.00128 | OTHER
+48.40s |   +53.5us |  +41.2deg | -1.80dB | 0.695 | 0.00177 | 0.00144 | OTHER
+48.45s |   +46.7us |  +35.1deg | -1.87dB | 0.806 | 0.00183 | 0.00148 | OTHER
+48.50s |   +81.2us |  +90.0deg | -1.64dB | 0.735 | 0.00154 | 0.00128 | OTHER
+48.55s |   +81.2us |  +90.0deg | +0.94dB | 0.876 | 0.00995 | 0.01109 | OWNER
+48.60s |   +81.2us |  +90.0deg | +1.21dB | 0.943 | 0.01204 | 0.01383 | OWNER
+48.65s |   +81.2us |  +90.0deg | +1.28dB | 0.802 | 0.01490 | 0.01727 | OWNER
+48.70s |   +81.2us |  +90.0deg | +0.91dB | 0.804 | 0.01201 | 0.01333 | OWNER
+48.75s |   +81.2us |  +90.0deg | +0.69dB | 0.847 | 0.00461 | 0.00499 | OTHER
+48.80s |   +81.2us |  +90.0deg | +0.70dB | 0.905 | 0.00349 | 0.00379 | OTHER
+48.85s |   +81.2us |  +90.0deg | +0.70dB | 0.890 | 0.00599 | 0.00649 | OWNER
+48.90s |   +81.2us |  +90.0deg | -0.13dB | 0.824 | 0.00583 | 0.00575 | OWNER
+48.95s |   +12.1us |   +8.5deg | -2.67dB | 0.883 | 0.00389 | 0.00286 | OTHER
+49.00s |   +81.1us |  +87.1deg | -1.21dB | 0.786 | 0.00215 | 0.00187 | OTHER
+49.05s |   +41.0us |  +30.3deg | -4.01dB | 0.794 | 0.00241 | 0.00152 | OTHER
+49.10s |   +78.0us |  +73.8deg | -3.84dB | 0.719 | 0.00237 | 0.00153 | OTHER
+49.15s |   +81.2us |  +90.0deg | +1.28dB | 0.930 | 0.01206 | 0.01398 | OWNER
+49.20s |   +81.2us |  +90.0deg | +1.49dB | 0.898 | 0.02297 | 0.02727 | OWNER
+49.25s |   +81.2us |  +90.0deg | +1.50dB | 0.871 | 0.00650 | 0.00772 | OWNER
+49.30s |   +81.2us |  +90.0deg | +1.14dB | 0.859 | 0.01800 | 0.02052 | OWNER
+49.35s |   +25.9us |  +36.2deg | +3.22dB | 0.857 | 0.00794 | 0.01149 | OTHER
+49.40s |   +81.2us |  +56.8deg | +0.82dB | 0.836 | 0.02970 | 0.03266 | OWNER
+49.45s |   +81.2us |  +69.2deg | +1.68dB | 0.776 | 0.02473 | 0.03002 | OWNER
+49.50s |   +81.2us |  +76.9deg | +1.14dB | 0.889 | 0.01289 | 0.01470 | OWNER
+49.55s |   +81.2us |  +81.7deg | +1.42dB | 0.941 | 0.01233 | 0.01452 | OWNER
+49.60s |   +81.2us |  +84.8deg | +1.09dB | 0.941 | 0.00686 | 0.00778 | OWNER
+49.65s |   +81.2us |  +86.7deg | +0.64dB | 0.931 | 0.00589 | 0.00634 | OWNER
+49.70s |   +81.2us |  +87.9deg | +1.87dB | 0.849 | 0.01542 | 0.01914 | OWNER
+49.75s |   +81.2us |  +88.7deg | +2.62dB | 0.808 | 0.00875 | 0.01183 | OWNER
+49.80s |   +81.2us |  +89.2deg | +0.96dB | 0.654 | 0.02576 | 0.02877 | OWNER
+49.85s |   +81.2us |  +89.5deg | +1.15dB | 0.908 | 0.05695 | 0.06501 | OWNER
+49.90s |   +81.2us |  +89.7deg | -0.59dB | 0.823 | 0.03807 | 0.03557 | OWNER
+49.95s |   +81.2us |  +89.8deg | +0.67dB | 0.900 | 0.04864 | 0.05253 | OWNER
+50.00s |   +81.2us |  +89.9deg | +1.27dB | 0.859 | 0.02361 | 0.02734 | OWNER
+50.05s |   +81.2us |  +89.9deg | +0.89dB | 0.638 | 0.02655 | 0.02942 | OWNER
+50.10s |   +81.2us |  +89.9deg | +0.64dB | 0.828 | 0.01148 | 0.01236 | OWNER
+50.15s |   +81.2us |  +90.0deg | +1.16dB | 0.815 | 0.01794 | 0.02050 | OWNER
+50.20s |    -1.1us |  +23.1deg | +0.91dB | 0.931 | 0.00645 | 0.00716 | OTHER
+50.25s |   +81.2us |  +49.2deg | +2.16dB | 0.927 | 0.01692 | 0.02169 | OWNER
+50.30s |   +55.7us |  +45.6deg | +1.55dB | 0.894 | 0.00734 | 0.00878 | OWNER
+50.35s |   +81.2us |  +62.3deg | +1.60dB | 0.892 | 0.00764 | 0.00918 | OWNER
+50.40s |    +7.8us |   +5.5deg | +0.41dB | 0.906 | 0.00369 | 0.00387 | OTHER
+50.45s |   +81.2us |  +90.0deg | +2.10dB | 0.933 | 0.00463 | 0.00590 | OWNER
+50.50s |   +81.2us |  +90.0deg | +1.13dB | 0.920 | 0.00554 | 0.00632 | OWNER
+50.55s |   +81.2us |  +90.0deg | +2.00dB | 0.976 | 0.00953 | 0.01200 | OWNER
+50.60s |   +81.2us |  +90.0deg | +1.12dB | 0.942 | 0.01939 | 0.02206 | OWNER
+50.65s |   +81.2us |  +90.0deg | +0.99dB | 0.903 | 0.01146 | 0.01284 | OWNER
+50.70s |   +60.4us |  +48.1deg | +0.49dB | 0.914 | 0.00400 | 0.00424 | OTHER
+50.75s |   +81.2us |  +90.0deg | -6.56dB | 0.324 | 0.00372 | 0.00175 | OTHER
+50.80s |   +40.1us |  +29.6deg | -3.27dB | 0.766 | 0.00232 | 0.00159 | OTHER
+50.85s |   +53.6us |  +41.3deg | -1.37dB | 0.736 | 0.00150 | 0.00128 | OTHER
+50.90s |   +81.2us |  +90.0deg | -1.67dB | 0.920 | 0.00334 | 0.00276 | OTHER
+50.95s |   +81.2us |  +90.0deg | -1.27dB | 0.934 | 0.02204 | 0.01904 | OWNER
+51.00s |   +81.2us |  +90.0deg | -1.65dB | 0.841 | 0.02533 | 0.02095 | OWNER
+51.05s |   +81.2us |  +90.0deg | -1.45dB | 0.863 | 0.01775 | 0.01502 | OWNER
+51.10s |   +81.2us |  +90.0deg | -0.30dB | 0.924 | 0.01196 | 0.01156 | OWNER
+51.15s |   +60.2us |  +57.6deg | -0.31dB | 0.929 | 0.01036 | 0.00999 | OWNER
+51.20s |   +81.2us |  +69.7deg | +0.56dB | 0.967 | 0.00859 | 0.00917 | OWNER
+51.25s |   +81.2us |  +77.2deg | -0.29dB | 0.957 | 0.01135 | 0.01097 | OWNER
+51.30s |   +81.2us |  +81.9deg | -0.41dB | 0.966 | 0.00705 | 0.00673 | OWNER
+51.35s |   +81.2us |  +84.9deg | -1.06dB | 0.922 | 0.01251 | 0.01107 | OWNER
+51.40s |   +81.2us |  +86.8deg | -2.11dB | 0.885 | 0.02572 | 0.02018 | OTHER
+51.45s |   +56.1us |  +54.5deg | -0.99dB | 0.872 | 0.01266 | 0.01130 | OWNER
+51.50s |   +81.2us |  +67.8deg | -1.36dB | 0.879 | 0.01408 | 0.01205 | OWNER
+51.55s |   +81.2us |  +76.0deg | -0.50dB | 0.850 | 0.01096 | 0.01035 | OWNER
+51.60s |   +81.2us |  +81.2deg | +0.39dB | 0.850 | 0.00977 | 0.01022 | OWNER
+51.65s |   +81.2us |  +84.4deg | -0.91dB | 0.935 | 0.02843 | 0.02560 | OWNER
+51.70s |   +81.2us |  +86.5deg | -1.02dB | 0.940 | 0.02864 | 0.02546 | OWNER
+51.75s |   +70.7us |  +67.1deg | -0.32dB | 0.901 | 0.01626 | 0.01566 | OWNER
+51.80s |   +81.2us |  +75.6deg | -0.65dB | 0.942 | 0.03159 | 0.02930 | OWNER
+51.85s |   +81.2us |  +80.9deg | -1.00dB | 0.906 | 0.03907 | 0.03484 | OWNER
+51.90s |   +81.2us |  +84.3deg | -0.32dB | 0.918 | 0.01851 | 0.01783 | OWNER
+51.95s |   +81.2us |  +86.4deg | +0.35dB | 0.899 | 0.01516 | 0.01578 | OWNER
+52.00s |   +81.2us |  +90.0deg | -0.72dB | 0.880 | 0.00441 | 0.00406 | OTHER
+
+================================================================================
+14. OPEN QUESTIONS & TECHNICAL DIRECTIVES FOR EXTERNAL FRONTIER AI
+================================================================================
+We invite external frontier AI architectures to evaluate these four proposed solutions and provide
+mathematical derivations and firmware implementations:
+
+Question 1: Optimal TDoA & Elevation Thresholding
+Given that the Owner's speech produces measured lags between +72.0 us and +81.2 us (elevation > 65 deg),
+while a friend of the same height standing to the side produces +50.0 us to +60.0 us (elevation 20-32 deg):
+- Should `OWNER_LAG_THRESH_US` be raised from +44.0 us to +68.0 us or +70.0 us?
+- What is the false-rejection risk for the Owner when tilting their head down while speaking?
+
+Question 2: Exploiting Near-Field Spherical Wavefront Curvature (1/r Law)
+For the Owner at r = 15 cm, the 2.6 cm microphone separation creates a 1.20x distance ratio,
+theoretically yielding +1.58 dB higher acoustic pressure at the Top mic.
+For a partner at r = 80 cm, the distance ratio is 1.001x (0.01 dB difference).
+- Can we introduce a near-field ratio gate: `diff_db >= -0.2 dB` or `diff_db in [-0.5, +3.0] dB`?
+- How does the frequency-dependent polar pattern of the recessed front port affect this ratio?
+
+Question 3: Port Directivity & Acoustic Impedance Modification
+The Top mic acoustic port points vertically upward (+Y) directly toward the wearer's mouth.
+The Front mic port is recessed 5 mm inside a narrow forward-facing (+Z) tunnel.
+- Can we tune the physical port cavity or high-frequency roll-off (e.g. 2.5 kHz to 3.5 kHz energy ratio)
+  to detect on-axis vs 90-degree off-axis sound waves?
+
+Question 4: Hardware Enclosure Mechanical Redesign
+If pure DSP on the current 2-mic baseline cannot fully resolve a partner standing at +X with elevation:
+- Should the physical layout be altered in the next 3D print (e.g. eliminating the 10mm horizontal offset DX,
+  or adding an acoustic shadow baffle above the front mic, or adding a 3rd mic)?
+
+================================================================================
+END OF REPORT
+================================================================================
+

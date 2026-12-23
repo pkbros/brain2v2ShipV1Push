@@ -1,0 +1,29 @@
+# Keep the build context lean and secret-free. Explicitly does NOT exclude
+# .runtime/models/ (spatial bundle, ECAPA gallery, embedding_model.ckpt) or
+# .runtime/artifacts/ecapa_enrollment.gallery/, which the Dockerfile copies.
+.git
+.venv
+.env
+__pycache__
+*.py[cod]
+*.egg-info
+research_data
+*.wav
+*.apk
+*.db
+*.db-wal
+*.db-shm
+
+# Live runtime state: never baked into the image. On Cloud Run this is pulled
+# from / pushed to SHIPV1_PERSIST_DIR instead (brain2/cloud_sync.py).
+.runtime/brain2.db
+.runtime/brain2.db-wal
+.runtime/brain2.db-shm
+.runtime/brain2.db-journal
+.runtime/calls
+.runtime/signal_calls
+.runtime/ingest_chunks
+.runtime/runs
+.runtime/ecapa
+.runtime/pre-enroll-backup-shipv1-copy
+.runtime/modelcache

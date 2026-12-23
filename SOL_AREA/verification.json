@@ -1,0 +1,8 @@
+{
+  "original_audio_and_telemetry_unchanged": 11,
+  "download_checksums_match": 6,
+  "results_match_except_timing": true,
+  "score_rows_byte_identical": 960,
+  "extracted_waveforms_sample_identical": 8,
+  "model_state_unchanged": true
+}

@@ -1,0 +1,82 @@
+{
+  "sources": {
+    "enrollment": {
+      "original": "D:\\projects\\brain2v2\\corpus\\ENROLL_hindi_3398.wav",
+      "copy": "inputs\\ENROLL_hindi_3398.wav",
+      "sha256": "dce3401a5f515d5364befb8d52589b32b63e89c3a3ceab5ca17a7ef0d05419ad"
+    },
+    "owner_test": {
+      "original": "D:\\projects\\brain2v2\\captures\\field_20261021\\REC_0002_229250.wav",
+      "copy": "inputs\\REC_0002_229250.wav",
+      "sha256": "03be9b5de23335fd2eb0fd2a2ad59839e2009537bd5f242fe66028519397eab0",
+      "telemetry_original": "D:\\projects\\brain2v2\\captures\\field_20261021\\REC_0002_229250.csv",
+      "telemetry_sha256": "f2c5fe1320c85373e0efaaf31476560eb61f660b34984965ced0cd396d679208"
+    },
+    "other_test": {
+      "original": "D:\\projects\\brain2v2\\captures\\field_20261021\\REC_0006_2645.wav",
+      "copy": "inputs\\REC_0006_2645.wav",
+      "sha256": "0528bdd593f37bf812d583dd629294b35758208a5f70e61a8cc323a7cca442b7",
+      "telemetry_original": "D:\\projects\\brain2v2\\captures\\field_20261021\\REC_0006_2645.csv",
+      "telemetry_sha256": "05eccad63781cd5102b3f569021cc45d9c5306397ef09f2e444d0ed387dcb34d"
+    },
+    "owner_dev": {
+      "original": "D:\\projects\\brain2v2\\captures\\field_20261021\\REC_0007_2651.wav",
+      "copy": "inputs\\REC_0007_2651.wav",
+      "sha256": "72b97130d314c3426d5df0c6529f5bdea839fac700bcc093f498b11c1a72556f",
+      "telemetry_original": "D:\\projects\\brain2v2\\captures\\field_20261021\\REC_0007_2651.csv",
+      "telemetry_sha256": "7e87cfb11215d636f6af7311a0906620e7e4c864e86ccb58c8036a7c1eb85f2e"
+    },
+    "other_dev": {
+      "original": "D:\\projects\\brain2v2\\captures\\field_20261021\\REC_0003_430990.wav",
+      "copy": "inputs\\REC_0003_430990.wav",
+      "sha256": "656028f2051f275ca78080806f4ceecbecf39502ca574282ec3e874888fc812d",
+      "telemetry_original": "D:\\projects\\brain2v2\\captures\\field_20261021\\REC_0003_430990.csv",
+      "telemetry_sha256": "b0fdcbf21b28a70fd0452b540d8d6ff27f3203707659b6e80a2109dc4b9afebe"
+    },
+    "nuisance": {
+      "original": "D:\\projects\\brain2v2\\captures\\field_20261021\\REC_0013_36898.wav",
+      "copy": "inputs\\REC_0013_36898.wav",
+      "sha256": "efd598ca31da74ec07642adef898368b8c93b213e76e8bcf5be9a04b2db5987c",
+      "telemetry_original": "D:\\projects\\brain2v2\\captures\\field_20261021\\REC_0013_36898.csv",
+      "telemetry_sha256": "1888309759daf0cb37ca281e6f480f35aa933412cac00029d15e301972d404a1"
+    }
+  },
+  "downloads": [
+    {
+      "url": "https://raw.githubusercontent.com/xu-shitong/TSE-through-Positive-Negative-Enroll/c8fb49bdd2a25f0753563b2884fd49c2a35ee8e6/README.md",
+      "path": "vendor\\README.md",
+      "sha256": "44c5d1ecf40332e0ceaa9231b3e263eb4d69b9ddee0d48e467c97d75c740a20a",
+      "bytes": 5001
+    },
+    {
+      "url": "https://raw.githubusercontent.com/xu-shitong/TSE-through-Positive-Negative-Enroll/c8fb49bdd2a25f0753563b2884fd49c2a35ee8e6/model/tfgridnet_encoder.py",
+      "path": "vendor\\model\\tfgridnet_encoder.py",
+      "sha256": "1e7cee6ab9af11b4753ef8d554115934793837520b80a6196eedfe38e4d43b63",
+      "bytes": 1737
+    },
+    {
+      "url": "https://raw.githubusercontent.com/xu-shitong/TSE-through-Positive-Negative-Enroll/c8fb49bdd2a25f0753563b2884fd49c2a35ee8e6/improved_model/GridnetAttnHead.py",
+      "path": "vendor\\improved_model\\GridnetAttnHead.py",
+      "sha256": "aed04eea97b37210936f1e749a4feb1ed0d4cb7ed4c28330931f32cb76030ced",
+      "bytes": 7771
+    },
+    {
+      "url": "https://raw.githubusercontent.com/xu-shitong/TSE-through-Positive-Negative-Enroll/c8fb49bdd2a25f0753563b2884fd49c2a35ee8e6/improved_model/TFgridnet.py",
+      "path": "vendor\\improved_model\\TFgridnet.py",
+      "sha256": "b132e77e70c784b8a1fe6bad67a8e1986343f42d4e80a4a40e39cedd61a2fe70",
+      "bytes": 14265
+    },
+    {
+      "url": "https://raw.githubusercontent.com/xu-shitong/TSE-through-Positive-Negative-Enroll/c8fb49bdd2a25f0753563b2884fd49c2a35ee8e6/improved_model/USEF_TFGridnet.py",
+      "path": "vendor\\improved_model\\USEF_TFGridnet.py",
+      "sha256": "d33255e475baa514441ebf273c5b88a547557a2ecdfe7f5b12f34ab23a20b153",
+      "bytes": 7503
+    },
+    {
+      "url": "https://huggingface.co/ShitongXu/TSE-Pos-Neg-Enroll/resolve/86f664b56ca0e315475d3579f54e407e0470ee32/improved-monaural.pt",
+      "path": "models\\improved-monaural.pt",
+      "sha256": "b609e3c0a32cb679af37fbebc61962c6ac7dac3de218a56fcae1c5dbe9586d7a",
+      "bytes": 7720466
+    }
+  ]
+}

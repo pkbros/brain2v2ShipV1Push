@@ -1,0 +1,1196 @@
+{
+  "holdouts": {
+    "baseline_broad_causal": {
+      "folds": {
+        "REC_0001_2618": {
+          "threshold": 0.2266993935134906,
+          "n": 2044,
+          "owner_n": 574,
+          "other_n": 1470,
+          "tp": 466,
+          "fp": 61,
+          "fn": 108,
+          "recall": 0.8118466898954704,
+          "false_owner": 0.04149659863945578,
+          "owner_precision": 0.8842504743833017,
+          "auc": 0.9354073336651735
+        },
+        "REC_0013_36898": {
+          "threshold": 0.18529796855109457,
+          "n": 1029,
+          "owner_n": 719,
+          "other_n": 310,
+          "tp": 657,
+          "fp": 58,
+          "fn": 62,
+          "recall": 0.913769123783032,
+          "false_owner": 0.1870967741935484,
+          "owner_precision": 0.9188811188811189,
+          "auc": 0.9500919736192741
+        },
+        "REC_0002_229250": {
+          "threshold": 0.6062141394218487,
+          "n": 157,
+          "owner_n": 157,
+          "other_n": 0,
+          "tp": 131,
+          "fp": 0,
+          "fn": 26,
+          "recall": 0.8343949044585988,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0007_2651": {
+          "threshold": -0.22831338171304194,
+          "n": 169,
+          "owner_n": 169,
+          "other_n": 0,
+          "tp": 114,
+          "fp": 0,
+          "fn": 55,
+          "recall": 0.6745562130177515,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0003_430990": {
+          "threshold": 0.27696129685666626,
+          "n": 506,
+          "owner_n": 0,
+          "other_n": 506,
+          "tp": 0,
+          "fp": 26,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.05138339920948617,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0004_2638": {
+          "threshold": 0.17849503772936262,
+          "n": 514,
+          "owner_n": 0,
+          "other_n": 514,
+          "tp": 0,
+          "fp": 9,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.017509727626459144,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0005_2642": {
+          "threshold": 0.28947702126806696,
+          "n": 786,
+          "owner_n": 0,
+          "other_n": 786,
+          "tp": 0,
+          "fp": 24,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.030534351145038167,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0006_2645": {
+          "threshold": 0.3537943620360466,
+          "n": 295,
+          "owner_n": 0,
+          "other_n": 295,
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.0,
+          "owner_precision": null,
+          "auc": null
+        }
+      },
+      "pooled": {
+        "n": 5500,
+        "owner_n": 1619,
+        "other_n": 3881,
+        "tp": 1368,
+        "fp": 178,
+        "fn": 251,
+        "recall": 0.8449660284126004,
+        "false_owner": 0.04586446792063901,
+        "owner_precision": 0.8848641655886158,
+        "auc": 0.9492807884470343
+      },
+      "boundary": {
+        "recall": 0.6,
+        "false_owner": 0.41379310344827586,
+        "pos_tp": 36,
+        "pos_n": 60,
+        "neg_fp": 24,
+        "neg_n": 58
+      },
+      "worst_capture_fpr": 0.1870967741935484,
+      "gain_vs_broad_causal": 0.0,
+      "real_screen_pass": false,
+      "mix_screen_pass": false,
+      "both_screens_pass": false
+    },
+    "baseline_template8_causal": {
+      "folds": {
+        "REC_0001_2618": {
+          "threshold": 0.0295124619012654,
+          "n": 2044,
+          "owner_n": 574,
+          "other_n": 1470,
+          "tp": 500,
+          "fp": 90,
+          "fn": 74,
+          "recall": 0.8710801393728222,
+          "false_owner": 0.061224489795918366,
+          "owner_precision": 0.847457627118644,
+          "auc": 0.9513937282229965
+        },
+        "REC_0013_36898": {
+          "threshold": 0.04897974242983026,
+          "n": 1029,
+          "owner_n": 719,
+          "other_n": 310,
+          "tp": 699,
+          "fp": 24,
+          "fn": 20,
+          "recall": 0.972183588317107,
+          "false_owner": 0.07741935483870968,
+          "owner_precision": 0.966804979253112,
+          "auc": 0.973614787563372
+        },
+        "REC_0002_229250": {
+          "threshold": 0.220636752934729,
+          "n": 157,
+          "owner_n": 157,
+          "other_n": 0,
+          "tp": 111,
+          "fp": 0,
+          "fn": 46,
+          "recall": 0.7070063694267515,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0007_2651": {
+          "threshold": -0.3088682055383742,
+          "n": 169,
+          "owner_n": 169,
+          "other_n": 0,
+          "tp": 132,
+          "fp": 0,
+          "fn": 37,
+          "recall": 0.7810650887573964,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0003_430990": {
+          "threshold": 0.11435469235030953,
+          "n": 506,
+          "owner_n": 0,
+          "other_n": 506,
+          "tp": 0,
+          "fp": 22,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.043478260869565216,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0004_2638": {
+          "threshold": 0.028938285761148565,
+          "n": 514,
+          "owner_n": 0,
+          "other_n": 514,
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.0,
+          "owner_precision": null,
+          "auc": null
+        },
+        "REC_0005_2642": {
+          "threshold": -0.023661591094037246,
+          "n": 786,
+          "owner_n": 0,
+          "other_n": 786,
+          "tp": 0,
+          "fp": 15,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.019083969465648856,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0006_2645": {
+          "threshold": 0.14788269437981402,
+          "n": 295,
+          "owner_n": 0,
+          "other_n": 295,
+          "tp": 0,
+          "fp": 2,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.006779661016949152,
+          "owner_precision": 0.0,
+          "auc": null
+        }
+      },
+      "pooled": {
+        "n": 5500,
+        "owner_n": 1619,
+        "other_n": 3881,
+        "tp": 1442,
+        "fp": 153,
+        "fn": 177,
+        "recall": 0.8906732550957381,
+        "false_owner": 0.03942282916774027,
+        "owner_precision": 0.9040752351097179,
+        "auc": 0.9624401930247596
+      },
+      "boundary": {
+        "recall": 0.7666666666666667,
+        "false_owner": 0.43103448275862066,
+        "pos_tp": 46,
+        "pos_n": 60,
+        "neg_fp": 25,
+        "neg_n": 58
+      },
+      "worst_capture_fpr": 0.07741935483870968,
+      "gain_vs_broad_causal": 0.04570722668313776,
+      "real_screen_pass": false,
+      "mix_screen_pass": false,
+      "both_screens_pass": false
+    },
+    "argon_t8_edge_bilateral_0ms": {
+      "folds": {
+        "REC_0001_2618": {
+          "threshold": 0.14014903082698507,
+          "n": 2044,
+          "owner_n": 574,
+          "other_n": 1470,
+          "tp": 535,
+          "fp": 80,
+          "fn": 39,
+          "recall": 0.9320557491289199,
+          "false_owner": 0.05442176870748299,
+          "owner_precision": 0.8699186991869918,
+          "auc": 0.9716158240299605
+        },
+        "REC_0013_36898": {
+          "threshold": 0.1194389238256121,
+          "n": 1029,
+          "owner_n": 719,
+          "other_n": 310,
+          "tp": 688,
+          "fp": 30,
+          "fn": 31,
+          "recall": 0.9568845618915159,
+          "false_owner": 0.0967741935483871,
+          "owner_precision": 0.958217270194986,
+          "auc": 0.9695141100991521
+        },
+        "REC_0002_229250": {
+          "threshold": 0.30827477348365917,
+          "n": 157,
+          "owner_n": 157,
+          "other_n": 0,
+          "tp": 143,
+          "fp": 0,
+          "fn": 14,
+          "recall": 0.910828025477707,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0007_2651": {
+          "threshold": -0.39223298023262293,
+          "n": 169,
+          "owner_n": 169,
+          "other_n": 0,
+          "tp": 135,
+          "fp": 0,
+          "fn": 34,
+          "recall": 0.7988165680473372,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0003_430990": {
+          "threshold": 0.2023673702454752,
+          "n": 506,
+          "owner_n": 0,
+          "other_n": 506,
+          "tp": 0,
+          "fp": 26,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.05138339920948617,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0004_2638": {
+          "threshold": 0.11959100079567277,
+          "n": 514,
+          "owner_n": 0,
+          "other_n": 514,
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.0,
+          "owner_precision": null,
+          "auc": null
+        },
+        "REC_0005_2642": {
+          "threshold": 0.09030194144808348,
+          "n": 786,
+          "owner_n": 0,
+          "other_n": 786,
+          "tp": 0,
+          "fp": 25,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.031806615776081425,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0006_2645": {
+          "threshold": 0.27347416167410654,
+          "n": 295,
+          "owner_n": 0,
+          "other_n": 295,
+          "tp": 0,
+          "fp": 12,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.04067796610169491,
+          "owner_precision": 0.0,
+          "auc": null
+        }
+      },
+      "pooled": {
+        "n": 5500,
+        "owner_n": 1619,
+        "other_n": 3881,
+        "tp": 1501,
+        "fp": 173,
+        "fn": 118,
+        "recall": 0.9271155033971588,
+        "false_owner": 0.044576140170059265,
+        "owner_precision": 0.8966547192353644,
+        "auc": 0.975849623902196
+      },
+      "boundary": {
+        "recall": 0.7833333333333333,
+        "false_owner": 0.3103448275862069,
+        "pos_tp": 47,
+        "pos_n": 60,
+        "neg_fp": 18,
+        "neg_n": 58
+      },
+      "worst_capture_fpr": 0.0967741935483871,
+      "gain_vs_broad_causal": 0.08214947498455838,
+      "real_screen_pass": true,
+      "mix_screen_pass": false,
+      "both_screens_pass": false
+    },
+    "argon_consensus_causal_0ms": {
+      "folds": {
+        "REC_0001_2618": {
+          "threshold": 0.011882915533182822,
+          "n": 2044,
+          "owner_n": 574,
+          "other_n": 1470,
+          "tp": 523,
+          "fp": 90,
+          "fn": 51,
+          "recall": 0.9111498257839721,
+          "false_owner": 0.061224489795918366,
+          "owner_precision": 0.8531810766721044,
+          "auc": 0.9666951100997891
+        },
+        "REC_0013_36898": {
+          "threshold": 0.007029027399963373,
+          "n": 1029,
+          "owner_n": 719,
+          "other_n": 310,
+          "tp": 700,
+          "fp": 24,
+          "fn": 19,
+          "recall": 0.9735744089012517,
+          "false_owner": 0.07741935483870968,
+          "owner_precision": 0.9668508287292817,
+          "auc": 0.9742877652653774
+        },
+        "REC_0002_229250": {
+          "threshold": 0.23486440234238565,
+          "n": 157,
+          "owner_n": 157,
+          "other_n": 0,
+          "tp": 126,
+          "fp": 0,
+          "fn": 31,
+          "recall": 0.802547770700637,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0007_2651": {
+          "threshold": -0.39034112443367885,
+          "n": 169,
+          "owner_n": 169,
+          "other_n": 0,
+          "tp": 134,
+          "fp": 0,
+          "fn": 35,
+          "recall": 0.7928994082840237,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0003_430990": {
+          "threshold": 0.10394096871089804,
+          "n": 506,
+          "owner_n": 0,
+          "other_n": 506,
+          "tp": 0,
+          "fp": 19,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.037549407114624504,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0004_2638": {
+          "threshold": -0.010861005620493145,
+          "n": 514,
+          "owner_n": 0,
+          "other_n": 514,
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.0,
+          "owner_precision": null,
+          "auc": null
+        },
+        "REC_0005_2642": {
+          "threshold": -0.03719822914877142,
+          "n": 786,
+          "owner_n": 0,
+          "other_n": 786,
+          "tp": 0,
+          "fp": 17,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.021628498727735368,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0006_2645": {
+          "threshold": 0.16105982183628811,
+          "n": 295,
+          "owner_n": 0,
+          "other_n": 295,
+          "tp": 0,
+          "fp": 7,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.023728813559322035,
+          "owner_precision": 0.0,
+          "auc": null
+        }
+      },
+      "pooled": {
+        "n": 5500,
+        "owner_n": 1619,
+        "other_n": 3881,
+        "tp": 1483,
+        "fp": 157,
+        "fn": 136,
+        "recall": 0.9159975293390982,
+        "false_owner": 0.04045349136820407,
+        "owner_precision": 0.9042682926829269,
+        "auc": 0.9694371097914659
+      },
+      "boundary": {
+        "recall": 0.7833333333333333,
+        "false_owner": 0.39655172413793105,
+        "pos_tp": 47,
+        "pos_n": 60,
+        "neg_fp": 23,
+        "neg_n": 58
+      },
+      "worst_capture_fpr": 0.07741935483870968,
+      "gain_vs_broad_causal": 0.07103150092649779,
+      "real_screen_pass": true,
+      "mix_screen_pass": false,
+      "both_screens_pass": false
+    },
+    "argon_consensus_edge_0ms": {
+      "folds": {
+        "REC_0001_2618": {
+          "threshold": 0.13103074167378814,
+          "n": 2044,
+          "owner_n": 574,
+          "other_n": 1470,
+          "tp": 536,
+          "fp": 81,
+          "fn": 38,
+          "recall": 0.9337979094076655,
+          "false_owner": 0.05510204081632653,
+          "owner_precision": 0.8687196110210696,
+          "auc": 0.9706534878759866
+        },
+        "REC_0013_36898": {
+          "threshold": 0.11445438754987612,
+          "n": 1029,
+          "owner_n": 719,
+          "other_n": 310,
+          "tp": 689,
+          "fp": 30,
+          "fn": 30,
+          "recall": 0.9582753824756607,
+          "false_owner": 0.0967741935483871,
+          "owner_precision": 0.9582753824756607,
+          "auc": 0.9699717349365158
+        },
+        "REC_0002_229250": {
+          "threshold": 0.31266698191017017,
+          "n": 157,
+          "owner_n": 157,
+          "other_n": 0,
+          "tp": 140,
+          "fp": 0,
+          "fn": 17,
+          "recall": 0.89171974522293,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0007_2651": {
+          "threshold": -0.42482855290012944,
+          "n": 169,
+          "owner_n": 169,
+          "other_n": 0,
+          "tp": 133,
+          "fp": 0,
+          "fn": 36,
+          "recall": 0.7869822485207101,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0003_430990": {
+          "threshold": 0.2023673702454752,
+          "n": 506,
+          "owner_n": 0,
+          "other_n": 506,
+          "tp": 0,
+          "fp": 25,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.04940711462450593,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0004_2638": {
+          "threshold": 0.10681373282990483,
+          "n": 514,
+          "owner_n": 0,
+          "other_n": 514,
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.0,
+          "owner_precision": null,
+          "auc": null
+        },
+        "REC_0005_2642": {
+          "threshold": 0.06163930602944741,
+          "n": 786,
+          "owner_n": 0,
+          "other_n": 786,
+          "tp": 0,
+          "fp": 25,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.031806615776081425,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0006_2645": {
+          "threshold": 0.2763599739599184,
+          "n": 295,
+          "owner_n": 0,
+          "other_n": 295,
+          "tp": 0,
+          "fp": 11,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.03728813559322034,
+          "owner_precision": 0.0,
+          "auc": null
+        }
+      },
+      "pooled": {
+        "n": 5500,
+        "owner_n": 1619,
+        "other_n": 3881,
+        "tp": 1498,
+        "fp": 172,
+        "fn": 121,
+        "recall": 0.9252625077208153,
+        "false_owner": 0.044318474619943315,
+        "owner_precision": 0.8970059880239521,
+        "auc": 0.9740381666499293
+      },
+      "boundary": {
+        "recall": 0.8,
+        "false_owner": 0.3103448275862069,
+        "pos_tp": 48,
+        "pos_n": 60,
+        "neg_fp": 18,
+        "neg_n": 58
+      },
+      "worst_capture_fpr": 0.0967741935483871,
+      "gain_vs_broad_causal": 0.08029647930821493,
+      "real_screen_pass": true,
+      "mix_screen_pass": false,
+      "both_screens_pass": false
+    },
+    "argon_fusion_lookahead150ms": {
+      "folds": {
+        "REC_0001_2618": {
+          "threshold": 0.06678103658553998,
+          "n": 2044,
+          "owner_n": 574,
+          "other_n": 1470,
+          "tp": 540,
+          "fp": 58,
+          "fn": 34,
+          "recall": 0.9407665505226481,
+          "false_owner": 0.03945578231292517,
+          "owner_precision": 0.903010033444816,
+          "auc": 0.9772879186517812
+        },
+        "REC_0013_36898": {
+          "threshold": 0.022995972856053128,
+          "n": 1029,
+          "owner_n": 719,
+          "other_n": 310,
+          "tp": 709,
+          "fp": 29,
+          "fn": 10,
+          "recall": 0.9860917941585535,
+          "false_owner": 0.0935483870967742,
+          "owner_precision": 0.9607046070460704,
+          "auc": 0.9764951321279554
+        },
+        "REC_0002_229250": {
+          "threshold": 0.2800715058777531,
+          "n": 157,
+          "owner_n": 157,
+          "other_n": 0,
+          "tp": 126,
+          "fp": 0,
+          "fn": 31,
+          "recall": 0.802547770700637,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0007_2651": {
+          "threshold": -0.3464830012573865,
+          "n": 169,
+          "owner_n": 169,
+          "other_n": 0,
+          "tp": 136,
+          "fp": 0,
+          "fn": 33,
+          "recall": 0.8047337278106509,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0003_430990": {
+          "threshold": 0.115861562276797,
+          "n": 506,
+          "owner_n": 0,
+          "other_n": 506,
+          "tp": 0,
+          "fp": 25,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.04940711462450593,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0004_2638": {
+          "threshold": -0.002723904611538118,
+          "n": 514,
+          "owner_n": 0,
+          "other_n": 514,
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.0,
+          "owner_precision": null,
+          "auc": null
+        },
+        "REC_0005_2642": {
+          "threshold": -0.007115115415961616,
+          "n": 786,
+          "owner_n": 0,
+          "other_n": 786,
+          "tp": 0,
+          "fp": 20,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.02544529262086514,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0006_2645": {
+          "threshold": 0.1260328987266439,
+          "n": 295,
+          "owner_n": 0,
+          "other_n": 295,
+          "tp": 0,
+          "fp": 9,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.030508474576271188,
+          "owner_precision": 0.0,
+          "auc": null
+        }
+      },
+      "pooled": {
+        "n": 5500,
+        "owner_n": 1619,
+        "other_n": 3881,
+        "tp": 1511,
+        "fp": 141,
+        "fn": 108,
+        "recall": 0.9332921556516368,
+        "false_owner": 0.03633084256634888,
+        "owner_precision": 0.9146489104116223,
+        "auc": 0.9767168379742045
+      },
+      "boundary": {
+        "recall": 0.85,
+        "false_owner": 0.3448275862068966,
+        "pos_tp": 51,
+        "pos_n": 60,
+        "neg_fp": 20,
+        "neg_n": 58
+      },
+      "worst_capture_fpr": 0.0935483870967742,
+      "gain_vs_broad_causal": 0.08832612723903643,
+      "real_screen_pass": true,
+      "mix_screen_pass": false,
+      "both_screens_pass": false
+    },
+    "argon_anchored_lookahead150ms": {
+      "folds": {
+        "REC_0001_2618": {
+          "threshold": 0.04077530201753331,
+          "n": 2044,
+          "owner_n": 574,
+          "other_n": 1470,
+          "tp": 542,
+          "fp": 62,
+          "fn": 32,
+          "recall": 0.9442508710801394,
+          "false_owner": 0.04217687074829932,
+          "owner_precision": 0.8973509933774835,
+          "auc": 0.9770627414728958
+        },
+        "REC_0013_36898": {
+          "threshold": -0.0020052408331347896,
+          "n": 1029,
+          "owner_n": 719,
+          "other_n": 310,
+          "tp": 709,
+          "fp": 30,
+          "fn": 10,
+          "recall": 0.9860917941585535,
+          "false_owner": 0.0967741935483871,
+          "owner_precision": 0.959404600811908,
+          "auc": 0.9766611332944501
+        },
+        "REC_0002_229250": {
+          "threshold": 0.25512445496961217,
+          "n": 157,
+          "owner_n": 157,
+          "other_n": 0,
+          "tp": 133,
+          "fp": 0,
+          "fn": 24,
+          "recall": 0.8471337579617835,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0007_2651": {
+          "threshold": -0.38372512000413694,
+          "n": 169,
+          "owner_n": 169,
+          "other_n": 0,
+          "tp": 136,
+          "fp": 0,
+          "fn": 33,
+          "recall": 0.8047337278106509,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0003_430990": {
+          "threshold": 0.07112996489895582,
+          "n": 506,
+          "owner_n": 0,
+          "other_n": 506,
+          "tp": 0,
+          "fp": 28,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.05533596837944664,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0004_2638": {
+          "threshold": -0.0359461130071812,
+          "n": 514,
+          "owner_n": 0,
+          "other_n": 514,
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.0,
+          "owner_precision": null,
+          "auc": null
+        },
+        "REC_0005_2642": {
+          "threshold": -0.029619754875136822,
+          "n": 786,
+          "owner_n": 0,
+          "other_n": 786,
+          "tp": 0,
+          "fp": 23,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.029262086513994912,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0006_2645": {
+          "threshold": 0.10242947941507649,
+          "n": 295,
+          "owner_n": 0,
+          "other_n": 295,
+          "tp": 0,
+          "fp": 6,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.020338983050847456,
+          "owner_precision": 0.0,
+          "auc": null
+        }
+      },
+      "pooled": {
+        "n": 5500,
+        "owner_n": 1619,
+        "other_n": 3881,
+        "tp": 1520,
+        "fp": 149,
+        "fn": 99,
+        "recall": 0.938851142680667,
+        "false_owner": 0.03839216696727647,
+        "owner_precision": 0.9107249850209707,
+        "auc": 0.9771564131745876
+      },
+      "boundary": {
+        "recall": 0.85,
+        "false_owner": 0.3448275862068966,
+        "pos_tp": 51,
+        "pos_n": 60,
+        "neg_fp": 20,
+        "neg_n": 58
+      },
+      "worst_capture_fpr": 0.0967741935483871,
+      "gain_vs_broad_causal": 0.09388511426806667,
+      "real_screen_pass": true,
+      "mix_screen_pass": true,
+      "both_screens_pass": true
+    },
+    "argon_anchored_causal_0ms": {
+      "folds": {
+        "REC_0001_2618": {
+          "threshold": 0.04356184086504982,
+          "n": 2044,
+          "owner_n": 574,
+          "other_n": 1470,
+          "tp": 499,
+          "fp": 64,
+          "fn": 75,
+          "recall": 0.8693379790940766,
+          "false_owner": 0.04353741496598639,
+          "owner_precision": 0.8863232682060391,
+          "auc": 0.957805352105999
+        },
+        "REC_0013_36898": {
+          "threshold": 0.008898045305761573,
+          "n": 1029,
+          "owner_n": 719,
+          "other_n": 310,
+          "tp": 705,
+          "fp": 31,
+          "fn": 14,
+          "recall": 0.980528511821975,
+          "false_owner": 0.1,
+          "owner_precision": 0.9578804347826086,
+          "auc": 0.9720579658127327
+        },
+        "REC_0002_229250": {
+          "threshold": 0.24276728043146253,
+          "n": 157,
+          "owner_n": 157,
+          "other_n": 0,
+          "tp": 112,
+          "fp": 0,
+          "fn": 45,
+          "recall": 0.7133757961783439,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0007_2651": {
+          "threshold": -0.371186582760265,
+          "n": 169,
+          "owner_n": 169,
+          "other_n": 0,
+          "tp": 133,
+          "fp": 0,
+          "fn": 36,
+          "recall": 0.7869822485207101,
+          "false_owner": null,
+          "owner_precision": 1.0,
+          "auc": null
+        },
+        "REC_0003_430990": {
+          "threshold": 0.07215888643549989,
+          "n": 506,
+          "owner_n": 0,
+          "other_n": 506,
+          "tp": 0,
+          "fp": 28,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.05533596837944664,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0004_2638": {
+          "threshold": -0.028137083217916366,
+          "n": 514,
+          "owner_n": 0,
+          "other_n": 514,
+          "tp": 0,
+          "fp": 0,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.0,
+          "owner_precision": null,
+          "auc": null
+        },
+        "REC_0005_2642": {
+          "threshold": -0.025741617630075094,
+          "n": 786,
+          "owner_n": 0,
+          "other_n": 786,
+          "tp": 0,
+          "fp": 22,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.027989821882951654,
+          "owner_precision": 0.0,
+          "auc": null
+        },
+        "REC_0006_2645": {
+          "threshold": 0.10191259924504267,
+          "n": 295,
+          "owner_n": 0,
+          "other_n": 295,
+          "tp": 0,
+          "fp": 1,
+          "fn": 0,
+          "recall": null,
+          "false_owner": 0.003389830508474576,
+          "owner_precision": 0.0,
+          "auc": null
+        }
+      },
+      "pooled": {
+        "n": 5500,
+        "owner_n": 1619,
+        "other_n": 3881,
+        "tp": 1449,
+        "fp": 146,
+        "fn": 170,
+        "recall": 0.8949969116738727,
+        "false_owner": 0.03761917031692863,
+        "owner_precision": 0.9084639498432602,
+        "auc": 0.9640450722139933
+      },
+      "boundary": {
+        "recall": 0.7666666666666667,
+        "false_owner": 0.4482758620689655,
+        "pos_tp": 46,
+        "pos_n": 60,
+        "neg_fp": 26,
+        "neg_n": 58
+      },
+      "worst_capture_fpr": 0.1,
+      "gain_vs_broad_causal": 0.05003088326127236,
+      "real_screen_pass": true,
+      "mix_screen_pass": false,
+      "both_screens_pass": false
+    }
+  },
+  "mixtures": {
+    "-5": {
+      "baseline_broad_causal": {
+        "tp": 129,
+        "fp": 0,
+        "n": 652
+      },
+      "baseline_template8_causal": {
+        "tp": 220,
+        "fp": 6,
+        "n": 652
+      },
+      "argon_t8_edge_bilateral_0ms": {
+        "tp": 283,
+        "fp": 16,
+        "n": 652
+      },
+      "argon_consensus_causal_0ms": {
+        "tp": 252,
+        "fp": 11,
+        "n": 652
+      },
+      "argon_consensus_edge_0ms": {
+        "tp": 293,
+        "fp": 15,
+        "n": 652
+      },
+      "argon_fusion_lookahead150ms": {
+        "tp": 236,
+        "fp": 1,
+        "n": 652
+      },
+      "argon_anchored_lookahead150ms": {
+        "tp": 246,
+        "fp": 0,
+        "n": 652
+      },
+      "argon_anchored_causal_0ms": {
+        "tp": 220,
+        "fp": 3,
+        "n": 652
+      }
+    },
+    "0": {
+      "baseline_broad_causal": {
+        "tp": 262,
+        "fp": 0,
+        "n": 652
+      },
+      "baseline_template8_causal": {
+        "tp": 350,
+        "fp": 6,
+        "n": 652
+      },
+      "argon_t8_edge_bilateral_0ms": {
+        "tp": 402,
+        "fp": 16,
+        "n": 652
+      },
+      "argon_consensus_causal_0ms": {
+        "tp": 395,
+        "fp": 11,
+        "n": 652
+      },
+      "argon_consensus_edge_0ms": {
+        "tp": 410,
+        "fp": 15,
+        "n": 652
+      },
+      "argon_fusion_lookahead150ms": {
+        "tp": 373,
+        "fp": 1,
+        "n": 652
+      },
+      "argon_anchored_lookahead150ms": {
+        "tp": 383,
+        "fp": 0,
+        "n": 652
+      },
+      "argon_anchored_causal_0ms": {
+        "tp": 355,
+        "fp": 3,
+        "n": 652
+      }
+    },
+    "5": {
+      "baseline_broad_causal": {
+        "tp": 370,
+        "fp": 0,
+        "n": 652
+      },
+      "baseline_template8_causal": {
+        "tp": 428,
+        "fp": 6,
+        "n": 652
+      },
+      "argon_t8_edge_bilateral_0ms": {
+        "tp": 492,
+        "fp": 16,
+        "n": 652
+      },
+      "argon_consensus_causal_0ms": {
+        "tp": 473,
+        "fp": 11,
+        "n": 652
+      },
+      "argon_consensus_edge_0ms": {
+        "tp": 490,
+        "fp": 15,
+        "n": 652
+      },
+      "argon_fusion_lookahead150ms": {
+        "tp": 462,
+        "fp": 1,
+        "n": 652
+      },
+      "argon_anchored_lookahead150ms": {
+        "tp": 482,
+        "fp": 0,
+        "n": 652
+      },
+      "argon_anchored_causal_0ms": {
+        "tp": 438,
+        "fp": 3,
+        "n": 652
+      }
+    }
+  }
+}

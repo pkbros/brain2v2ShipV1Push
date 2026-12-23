@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pendant v3a — 3D (two decks + wall power bay)</title>
+<style>
+  html,body{margin:0;height:100%;background:#0e1116;color:#e8ecf1;font-family:Consolas,Menlo,monospace;font-size:13px}
+  #app{display:flex;height:100%}
+  #left{width:330px;min-width:330px;background:#151a21;border-right:1px solid #2a323d;padding:12px;overflow:auto}
+  #right{flex:1;position:relative}
+  canvas{display:block}
+  h1{font-size:15px;margin:0 0 2px}
+  .sub{font-size:11px;color:#8b97a6;line-height:1.5;margin-bottom:10px}
+  .grp{border:1px solid #2a323d;border-radius:8px;padding:8px 10px;margin-bottom:10px;background:#11161d}
+  .grp h2{font-size:11px;margin:0 0 6px;color:#9fb0c3;text-transform:uppercase;letter-spacing:.6px}
+  label.row{display:flex;align-items:center;gap:7px;padding:2px 0;cursor:pointer;user-select:none}
+  label.row:hover{color:#fff}
+  input[type=range]{width:100%}
+  button{font:inherit;background:#1e2630;color:#e8ecf1;border:1px solid #35404e;border-radius:6px;padding:5px 9px;cursor:pointer}
+  button:hover{background:#27313d}
+  button.on{background:#2f6f4f;border-color:#3d8f68}
+  table{width:100%;border-collapse:collapse;font-size:11px;margin-top:4px}
+  th,td{border:1px solid #2a323d;padding:3px 5px;text-align:left}
+  th{background:#1a212a;color:#9fb0c3}
+  td.num{text-align:right;white-space:nowrap}
+  .warn{background:#3a2f14;border:1px solid #7a5f1d;color:#f0d79a;padding:7px 9px;border-radius:8px;font-size:11px;line-height:1.5}
+  .tip{position:absolute;pointer-events:none;background:#0b0f14ee;border:1px solid #3d8f68;border-radius:7px;padding:7px 9px;font-size:11px;max-width:270px;display:none;z-index:9;line-height:1.5}
+  .tip b{color:#7fd6a8}
+  #hud{position:absolute;left:10px;top:10px;background:#0b0f14cc;border:1px solid #2a323d;border-radius:8px;padding:8px 10px;font-size:11px;line-height:1.6}
+  #labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+  #leaders{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+  .lab.dim{opacity:.25}
+  .lab{position:absolute;transform:translate(-50%,-50%);background:#0b0f14ee;border:1px solid #4a5560;border-radius:5px;padding:3px 7px;font-size:11px;white-space:nowrap;color:#f2f5f9}
+  .lab i{font-style:normal;color:#7fd6a8}
+  .sec{position:absolute;right:10px;top:10px;font-size:11px;color:#8b97a6}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="left">
+    <h1>Pendant v3a — 3D</h1>
+    <div class="sub">Two perfboard decks (ESP bottom, mic+SD top). Battery, boost, charger and the buttons live in the shell walls, so stack height drops from ~66&nbsp;mm (v1) to <b id="hgt">35</b>&nbsp;mm. Drag to orbit · wheel to zoom · right-drag to pan.</div>
+
+    <div class="grp">
+      <h2>View</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px">
+        <button id="vIso">Isometric</button>
+        <button id="vFront">Front</button>
+        <button id="vSide">Side (section)</button>
+        <button id="vTop">Top</button>
+      </div>
+      <label class="row"><input type="checkbox" id="cLabels" checked> Labels</label>
+      <label class="row"><input type="checkbox" id="cGhost" checked> Shell walls translucent</label>
+      <label class="row"><input type="checkbox" id="cHoles" checked> Perfboard hole grid</label>
+    </div>
+
+    <div class="grp">
+      <h2>Explode</h2>
+      <input type="range" id="explode" min="0" max="100" value="0">
+      <div style="font-size:11px;color:#8b97a6"><span id="expVal">0</span> mm — covers, decks and wall modules separate</div>
+    </div>
+
+    <div class="grp">
+      <h2>Layers</h2>
+      <div id="layers"></div>
+    </div>
+
+    <div class="grp">
+      <h2>Height budget (mm)</h2>
+      <table id="budget"></table>
+      <div style="margin-top:7px">
+        <label class="row"><input type="checkbox" id="hdrToggle"> Use short wire links instead of 6&nbsp;mm socket headers</label>
+      </div>
+    </div>
+
+    <div class="grp">
+      <h2>Wall inventory</h2>
+      <table id="walls"></table>
+    </div>
+
+    <div class="warn" id="tight"></div>
+  </div>
+  <div id="right">
+    <div id="hud"></div>
+    <svg id="leaders"></svg>
+    <div id="labels"></div>
+    <div class="sec">three.js r147 · vendored locally · no network needed</div>
+    <div class="tip" id="tip"></div>
+  </div>
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="vendor/OrbitControls.js"></script>
+<script>
+"use strict";
+// ============================================================ AXES: X=width(68) Y=up(height) Z=length(100). Units = mm.
+const PITCH = 2.54, BOARD_W = 20*PITCH, BOARD_L = 32*PITCH;   // 50.8 x 81.28 perfboard
+const SHELL = { w:68, l:100, wall:2 };
+const IN = { w: SHELL.w-2*SHELL.wall, l: SHELL.l-2*SHELL.wall };   // 64 x 96
+const ESP = { w:39, h:10, l:70 };        // long axis along Z
+const SD  = { w:50, h:10, l:25 };
+const MIC = { w:14, h:3.5, l:11 };
+const LEDB= { w:5, h:6, l:5 };
+const BATT = { x:5, y:25, z:37 };        // thick(X) x tall(Y) x long(Z), +X bay
+const BOOST= { x:11, y:23, z:45 };      // smaller replacement assumed (~4mm under the XL6009)
+const CHG  = { x:4, y:18, z:30 };       // -X wall
+const SW   = { x:8, y:8, z:7 };         // -Z end wall
+const BTN  = { x:7, y:7, z:7 };         // -Z end wall
+
+function heightBudget(useWires){
+  return [ {n:"Back cover", v:2}, {n:"Deck A perfboard", v:1.6},
+           useWires ? {n:"Short wire links", v:1} : {n:"Socket header pins", v:6},
+           {n:"ESP32-S3 body", v:10}, {n:"Inter-deck gap", v:2},
+           {n:"Deck B perfboard", v:1.6}, {n:"SD adapter (tallest)", v:10},
+           {n:"Front cover", v:2} ];
+}
+
+// ============================================================ three.js bootstrap
+const right = document.getElementById("right");
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0e1116);
+const camera = new THREE.PerspectiveCamera(38, 1, 1, 4000);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(right.clientWidth, right.clientHeight);
+right.insertBefore(renderer.domElement, right.firstChild);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.08;
+controls.minDistance = 90; controls.maxDistance = 900;
+// Render on demand: the scene is static, so frames render only while something
+// actually changes (orbit/damping via 'change', or any UI handler below).
+// controls.update() still runs every tick (cheap math) to keep damping smooth.
+let dirty = true;
+function markDirty(){ dirty = true; }
+controls.addEventListener("change", markDirty);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+const key = new THREE.DirectionalLight(0xffffff, 1.0); key.position.set(160,220,260); scene.add(key);
+const fill = new THREE.DirectionalLight(0x88aaff, 0.35); fill.position.set(-200,-120,-80); scene.add(fill);
+
+// ============================================================ helpers
+const MAT = {};
+function mat(color, opts){ const k = color+"|"+JSON.stringify(opts||{});
+  if(!MAT[k]) MAT[k] = new THREE.MeshStandardMaterial(Object.assign({color:color, roughness:0.65, metalness:0.08}, opts||{}));
+  return MAT[k]; }
+function box(w,h,d,color,opts){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat(color,opts));
+  return m;
+}
+const pinGeo = new THREE.CylinderGeometry(0.5,0.5,1,6);   // header + riser pins only (tiny count)
+const SHARED_GEO = new Set([pinGeo]);
+// Holes are a printed texture, not geometry: one canvas per deck, zero extra meshes.
+function holeTexture(cols, rows, color){
+  const c = document.createElement("canvas");
+  const cell = 10;
+  c.width = cols*cell; c.height = rows*cell;
+  const g = c.getContext("2d");
+  g.fillStyle = color; g.fillRect(0,0,c.width,c.height);
+  g.fillStyle = "#0e120e";
+  for(let r=0;r<rows;r++) for(let q=0;q<cols;q++){
+    g.beginPath(); g.arc(q*cell+cell/2, r*cell+cell/2, cell*0.17, 0, Math.PI*2); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.anisotropy = 4;
+  return t;
+}
+function perfboard(w,l,thick,color){
+  const g = new THREE.Group();
+  const cols = Math.round(w/PITCH), rows = Math.round(l/PITCH);
+  const css = "#"+color.toString(16).padStart(6,"0");
+  const side = mat(color,{roughness:0.9,metalness:0.0});
+  const tex = new THREE.MeshStandardMaterial({map:holeTexture(cols,rows,css), roughness:0.9, metalness:0});
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,thick,l), [side,side,tex,side,side,side]);  // index 2 = +Y top face
+  m.userData.holeSwap = {tex:tex, plain:side};
+  g.add(m); return g;
+}
+
+// ============================================================ scene graph
+const SCENE = new THREE.Group(); scene.add(SCENE);
+const GROUPS = {};
+function group(name){ if(!GROUPS[name]){ GROUPS[name] = new THREE.Group(); GROUPS[name].name = name; SCENE.add(GROUPS[name]); } return GROUPS[name]; }
+const PARTS = [];
+function part(o){                       // {group,name,size[x,y,z],pos[x,y,z],color,info,lab}
+  const m = box(o.size[0], o.size[1], o.size[2], o.color, o.mat);
+  m.position.set(o.pos[0], o.pos[1], o.pos[2]);
+  m.userData.info = o.info; m.userData.pname = o.name;
+  group(o.group).add(m);
+  PARTS.push({mesh:m, name:o.name, info:o.info, lab:o.lab||null, group:o.group});
+  return m;
+}
+
+// ---- stack layout, computed bottom-up from -TOTAL_H/2 -------------------
+let TOTAL_H = 35.2, HDR_H = 6, USE_WIRES = false;
+let LY = {};   // named Y levels, refreshed by layout()
+function layout(){
+  const b = heightBudget(USE_WIRES);
+  TOTAL_H = b.reduce((a,x)=>a+x.v,0);
+  HDR_H = USE_WIRES ? 1 : 6;
+  let y = -TOTAL_H/2;
+  LY.backC = y+1;            y += 2;      // back cover
+  LY.boardA = y;             y += 1.6;   // deck A board (base)
+  LY.hdr = y;                y += HDR_H; // headers / links
+  LY.esp = y;                y += 10;    // ESP body
+  LY.gap = y;                y += 2;     // inter-deck gap
+  LY.boardB = y;             y += 1.6;   // deck B board (base)
+  LY.sd = y;                 y += 10;    // SD adapter
+  LY.frontC = y+1;           y += 2;     // front cover center
+  document.getElementById("hgt").textContent = TOTAL_H.toFixed(0);
+}
+const DECK_X = -IN.w/2 + BOARD_W/2;      // deck center X (-6.6): boards occupy X -32..18.8, bay 18.8..32
+
+function buildShell(){
+  const t = SHELL.wall, W = SHELL.w, L = SHELL.l, H = TOTAL_H;
+  const solid = mat(0x44586b, {roughness:0.8, transparent:true, opacity:1});
+  function wall(name, w,h,d, x,y,z){
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), solid.clone());
+    m.position.set(x,y,z); m.userData.shell = true; m.userData.pname = name;
+    m.userData.info = "Shell wall (2 mm card/print). Cut here for the TP4056 USB-C, the voice button + switch, and the microSD slot.";
+    group("shell").add(m);
+    PARTS.push({mesh:m, name:name, info:m.userData.info, lab:null, group:"shell"});
+  }
+  wall("Left wall",  t, H, L, -W/2+t/2, 0, 0);
+  wall("Right wall", t, H, L,  W/2-t/2, 0, 0);
+  wall("Top wall (+Z)",   W-2*t, H, t, 0, 0,  L/2-t/2);
+  wall("Bottom wall (-Z)",W-2*t, H, t, 0, 0, -L/2+t/2);
+  part({group:"shell", name:"Back cover", size:[W, 2, L], pos:[0, LY.backC, 0], color:0x8fb3d9, mat:{transparent:true, opacity:0.28}, lab:120,
+        info:"Back cover, 2 mm. Doubles as the battery heat shield — boost sits on the opposite wall."});
+  part({group:"shell", name:"Front cover", size:[W, 2, L], pos:[0, LY.frontC, 0], color:0x8fb3d9, mat:{transparent:true, opacity:0.28}, lab:120,
+        info:"Front cover, 2 mm. Holes: LED dome + mic pinhole. Button + switch moved to the -Z wall."});
+}
+
+function buildDeckA(){
+  const g = group("deckA");
+  const pb = perfboard(BOARD_W, BOARD_L, 1.6, 0x1f6b3a);
+  pb.position.set(DECK_X, LY.boardA+0.8, 0); g.add(pb);
+  PARTS.push({mesh:pb, name:"Deck A perfboard", info:"Deck A — ESP32-S3 only. 20x32 holes (50.8 x 81.3 mm), 2.54 mm grid.",
+              lab:170, group:"deckA"});
+  const ez = LY.esp + ESP.h/2;
+  part({group:"deckA", name:"ESP32-S3 DevKitC", size:[ESP.w, ESP.h, ESP.l], pos:[DECK_X, ez, 0], color:0x14424e, lab:150,
+    info:"ESP32-S3 DOIT N8R2, 39x10x70 mm, long axis along Z. USB-C pair on the -Z edge for flashing + bench power. 44 header pins (2x22)."});
+  const can = box(24, 1.6, 28, 0xc9ced6, {roughness:0.35, metalness:0.6});
+  can.position.set(DECK_X, ez + ESP.h/2 + 0.8, 6); can.userData.pname = "ESP32-S3 DevKitC"; g.add(can);
+  for(const dx of [-7,7]){
+    const p = box(9, 3.4, 3.2, 0x9aa3ad, {roughness:0.4, metalness:0.5});
+    p.position.set(DECK_X+dx, ez, -ESP.l/2 + 1.6); p.userData.pname = "ESP32-S3 DevKitC"; g.add(p);
+  }
+  // 44 header pins (vertical cylinders)
+  const pins = new THREE.InstancedMesh(pinGeo, mat(0xd9b64a,{metalness:0.85,roughness:0.3}), 44);
+  const m4 = new THREE.Matrix4(); let i=0;
+  for(let s=0;s<22;s++){ const z = -31.5 + s*3.0;
+    m4.makeScale(1,HDR_H,1); m4.setPosition(DECK_X-ESP.w/2+1.4, LY.hdr+HDR_H/2, z); pins.setMatrixAt(i++,m4);
+    m4.makeScale(1,HDR_H,1); m4.setPosition(DECK_X+ESP.w/2-1.4, LY.hdr+HDR_H/2, z); pins.setMatrixAt(i++,m4); }
+  pins.instanceMatrix.needsUpdate = true; g.add(pins);
+  PARTS.push({mesh:pins, name: USE_WIRES ? "Wire links (short)" : "44 header pins",
+    info: USE_WIRES ? "Short insulated links instead of headers — saves 5 mm, ESP no longer swappable."
+                    : "Female header strips, 6 mm — ESP stays socketed and swappable. Toggle the panel checkbox for the 29 mm wire-link variant.",
+    lab:null, group:"deckA"});
+  // 10 riser pins, west edge, spanning deckA-top -> deckB-bottom
+  const rTop = LY.boardB, rBot = LY.boardA+1.6, rH = rTop-rBot;
+  const ris = new THREE.InstancedMesh(pinGeo, mat(0xd9b64a,{metalness:0.8,roughness:0.3}), 10);
+  for(let r=0;r<10;r++){ m4.makeScale(1,rH,1); m4.setPosition(-IN.w/2+2, rBot+rH/2, -20+r*4.4); ris.setMatrixAt(r,m4); }
+  ris.instanceMatrix.needsUpdate = true; g.add(ris);
+  PARTS.push({mesh:ris, name:"10 deck risers", info:"Gold riser pins, west edge: 5V, GND, I2S x3, SPI x4, button, LED — Deck A up to Deck B.",
+              lab:null, group:"deckA"});
+}
+
+function buildDeckB(){
+  const g = group("deckB");
+  const z0 = LY.boardB+0.8;
+  const pb = perfboard(BOARD_W, BOARD_L, 1.6, 0x1f6b3a);
+  pb.position.set(DECK_X, z0, 0); g.add(pb);
+  PARTS.push({mesh:pb, name:"Deck B perfboard", info:"Deck B — mic + SD adapter + LED. Same 20x32 footprint. SD slot overhangs the +Z wall so the card pulls out sideways.",
+              lab:170, group:"deckB"});
+  const top = LY.boardB+1.6;
+  part({group:"deckB", name:"SD adapter 50x25", size:[SD.w, SD.h, SD.l], pos:[DECK_X, top+SD.h/2, 24], color:0x1f4fa9, lab:170,
+    info:"microSD adapter, 6 pins: VCC=5V bus, GND, SCK=GPIO12, MISO=GPIO13, MOSI=GPIO11, CS=GPIO10. Tallest part on the deck (10 mm) — this sets the stack height."});
+  const lip = box(SD.w-2, 4, 3, 0x2b3a4a); lip.position.set(DECK_X, top+SD.h/2, 24+SD.l/2-1.5); lip.userData.pname = "SD adapter 50x25"; g.add(lip);
+  const card = box(11, 1.2, 15, 0x2f6b4a, {roughness:0.5}); card.position.set(DECK_X+16, top+SD.h/2, 24+SD.l/2+5); card.userData.pname = "SD adapter 50x25"; g.add(card);
+  part({group:"deckB", name:"INMP441 mic", size:[MIC.w, MIC.h, MIC.l], pos:[DECK_X-16, top+MIC.h/2, -6], color:0x7b4fc9, lab:150,
+    info:"INMP441, 6 pins: VDD=3V3 (never 5V), GND, SD=GPIO16, WS=GPIO17, SCK=GPIO18, L/R=GND. Acoustic port faces the front-cover pinhole — keep it away from the boost bay."});
+  const port = new THREE.Mesh(new THREE.CylinderGeometry(1,1,0.6,10), mat(0xd9b64a,{metalness:0.8,roughness:0.3}));
+  port.position.set(DECK_X-16, top+MIC.h+0.2, -6); port.userData.pname = "INMP441 mic"; g.add(port);
+  part({group:"deckB", name:"LED 5mm + 220R", size:[LEDB.w, LEDB.h, LEDB.l], pos:[DECK_X-14, top+LEDB.h/2, -30], color:0x3fa9f5, lab:170,
+    info:"Recording indicator: GPIO7 -> 220R -> LED+, LED- -> GND. Dome pokes through the front cover."});
+}
+
+function buildWalls(){
+  part({group:"power", name:"Boost (small replacement)", size:[BOOST.x, BOOST.y, BOOST.z], pos:[24.5, 0, 21], color:0x1f7a3d, lab:150,
+    info:"Step-up converter, smaller unit assumed (11 x 23 x 45 mm vs the XL6009's 15 mm tall). IN+/IN- from the switch loop, OUT+ = 5.00 V bus (set with the pot before anything connects), OUT- = GND. Lives in the +X bay, away from the cell."});
+  part({group:"power", name:"BAT 800mAh", size:[BATT.x, BATT.y, BATT.z], pos:[27.5, 0, -23], color:0xb9c0c8, lab:160,
+    info:"800 mAh bare cell, 5 x 25 x 37 mm, foam-taped into the +X bay. Red -> TP4056 B+, black -> B-, connected LAST. Nothing hot next to it."});
+  part({group:"power", name:"TP4056 Type-C", size:[30, 18, 4], pos:[-17, 0, -46], color:0x1f4fa9, lab:150,   // 30 along X, 4 thick in Z on the end wall
+    info:"TP4056 with protection, 30 x 18 x 4 mm, on the -Z end wall with USB-C facing the bottom cutout. B+/B- to the cell, OUT+/OUT- to the switch loop and boost input."});
+  part({group:"controls", name:"Power switch", size:[SW.x, SW.y, SW.z], pos:[8, 0, -44.5], color:0xe8e8e8, lab:120,
+    info:"Latching push-push switch (TO-BUY) in the -Z wall. Breaks TP4056 OUT+ -> boost IN+. Wire it closed for bench work."});
+  part({group:"controls", name:"Voice button", size:[BTN.x, BTN.y, BTN.z], pos:[21, 0, -44.5], color:0x3a3f47, lab:120,
+    info:"Voice / mark button in the -Z wall. GPIO4 -> GND with INPUT_PULLUP. GPIO0 is the ESP32-S3 BOOT strap — never use it here."});
+}
+
+// ============================================================ rebuild / explode / visibility
+function clearGroups(){
+  for(const k of Object.keys(GROUPS)){
+    const g = GROUPS[k];
+    g.traverse(n=>{ if(n.geometry && !SHARED_GEO.has(n.geometry)) n.geometry.dispose(); });
+    SCENE.remove(g); delete GROUPS[k];
+  }
+}
+function rebuild(){
+  clearGroups();
+  layout();
+  PARTS.length = 0;
+  buildShell(); buildDeckA(); buildDeckB(); buildWalls();
+  SCENE.traverse(o=>{ o.userData.base = o.position.clone(); });   // explode works additively from here
+  applyExplode(); applyVisibility();
+  setHolesVisible(document.getElementById("cHoles").checked);
+  renderBudget(); renderWalls(); markDirty();
+}
+function applyExplode(){
+  const e = parseFloat(document.getElementById("explode").value);
+  document.getElementById("expVal").textContent = e.toFixed(0);
+  for(const k of Object.keys(GROUPS)){
+    for(const c of GROUPS[k].children){
+      const b = c.userData.base; if(!b) continue;
+      c.position.copy(b);
+      if(k==="shell"){
+        if(c.userData.pname==="Back cover") c.position.y = b.y - e;
+        if(c.userData.pname==="Front cover") c.position.y = b.y + e;
+      }
+      else if(k==="deckA") c.position.y = b.y - e*0.45;
+      else if(k==="deckB") c.position.y = b.y + e*0.45;
+      else if(k==="power") c.position.x = b.x + Math.sign(b.x||1)*e*1.2;
+      else if(k==="controls") c.position.z = b.z - e*1.2;
+    }
+  }
+}
+function applyVisibility(){
+  document.querySelectorAll("#layers input").forEach(cb=>{
+    const g = GROUPS[cb.dataset.g];
+    if(g) g.visible = cb.checked;
+  });
+  const tr = document.getElementById("cGhost").checked;
+  if(GROUPS.shell) GROUPS.shell.children.forEach(c=>{
+    if(c.userData.shell){ c.material.opacity = tr?0.2:1.0; c.material.transparent = true; c.material.needsUpdate = false; }
+  });
+}
+function setHolesVisible(v){
+  SCENE.traverse(o=>{ const s = o.userData && o.userData.holeSwap;
+    if(s){ o.material[2] = v ? s.tex : s.plain; o.material.needsUpdate = true; } });
+}
+
+// ============================================================ panels
+function renderBudget(){
+  const budget = heightBudget(USE_WIRES);
+  let h = "<tr><th>Layer</th><th>mm</th></tr>", run = 0;
+  budget.forEach(b=>{ h += `<tr><td>${b.n}</td><td class="num">${b.v}</td></tr>`; run+=b.v; });
+  h += `<tr><td><b>TOTAL</b></td><td class="num"><b>${run.toFixed(1)}</b></td></tr>`;
+  h += `<tr><td colspan="2" style="color:#7fd6a8">v1 three-deck was 65.6 mm</td></tr>`;
+  document.getElementById("budget").innerHTML = h;
+}
+function renderWalls(){
+  const rows = [
+    ["+X bay", "Boost 11x23x45", "45 of 96 mm bay length"],
+    ["+X bay", "800 mAh 5x25x37", "below the boost, foam-taped"],
+    ["-Z wall", "TP4056 30x18x4", "USB-C faces the bottom cutout"],
+    ["-Z wall", "Power switch 8x8x7", "TO-BUY latching, X 4..12"],
+    ["-Z wall", "Voice button 7x7x7", "GPIO4, X 17.5..24.5"],
+    ["Deck B", "SD adapter 50x25x10", "sets stack height"]
+  ];
+  let h = "<tr><th>Where</th><th>Part</th><th>Note</th></tr>";
+  rows.forEach(r=> h += `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`);
+  document.getElementById("walls").innerHTML = h;
+  document.getElementById("tight").innerHTML =
+    "<b>Tight spots to measure before cutting:</b><br>" +
+    "• Boost bay is 13.2 mm wide vs an 11 mm module — 2.2 mm total clearance.<br>" +
+    "• -X wall is now a free wiring channel (charger moved to the -Z wall).<br>" +
+    "• -Z wall packs charger + switch + button side by side — check X spans before cutting.<br>" +
+    "• ESP 70 mm long in a 96 mm cavity leaves 13 mm at each end for the SD slot and the switch wiring.<br>" +
+    "• SD adapter 50 mm across a 50.8 mm board — 0.4 mm each side. Measure your board.";
+}
+const LAYER_LIST = [["shell","Shell + covers"],["deckA","Deck A · ESP"],["deckB","Deck B · mic+SD"],["power","Wall power bay"],["controls","Wall controls"]];
+(function(){ let h=""; LAYER_LIST.forEach(l=>{ h += `<label class="row"><input type="checkbox" data-g="${l[0]}" checked> ${l[1]}</label>`; });
+  const bx = document.getElementById("layers"); bx.innerHTML = h;
+  bx.querySelectorAll("input").forEach(cb=> cb.onchange = ()=>{ applyVisibility(); markDirty(); }); })();
+
+// ============================================================ camera presets
+const VIEWS = {
+  iso:   {p:[150,130,190], t:[0,0,0]},
+  front: {p:[0,10,265],  t:[0,0,0]},
+  side:  {p:[275,25,0],  t:[0,0,0]},
+  top:   {p:[15,265,45],  t:[0,0,0]}
+};
+const VIEW_IDS = {iso:"vIso", front:"vFront", side:"vSide", top:"vTop"};
+function setView(k){ const v=VIEWS[k]; if(!v) return;
+  camera.position.set(v.p[0],v.p[1],v.p[2]); controls.target.set(v.t[0],v.t[1],v.t[2]);
+  camera.up.set(0,1,0); controls.update();
+  ["vIso","vFront","vSide","vTop"].forEach(id=>document.getElementById(id).classList.remove("on"));
+  document.getElementById(VIEW_IDS[k]).classList.add("on");
+  markDirty();
+}
+["vIso","vFront","vSide","vTop"].forEach(id=>{
+  document.getElementById(id).onclick = ()=> setView({vIso:"iso",vFront:"front",vSide:"side",vTop:"top"}[id]);
+});
+
+// ============================================================ hover tooltip
+const ray = new THREE.Raycaster(); const mouse = new THREE.Vector2();
+renderer.domElement.addEventListener("pointermove", e=>{
+  const r = renderer.domElement.getBoundingClientRect();
+  mouse.x = ((e.clientX-r.left)/r.width)*2-1; mouse.y = -((e.clientY-r.top)/r.height)*2+1;
+  ray.setFromCamera(mouse, camera);
+  const hits = ray.intersectObjects(SCENE.children, true).filter(h=>h.object.userData && h.object.userData.info);
+  const solidHit = firstSolidHit(hits);
+  const pick = solidHit ? [solidHit] : hits.slice(0,1);
+  const tip = document.getElementById("tip");
+  if(pick.length){
+    const o = pick[0].object;
+    tip.style.display = "block";
+    tip.style.left = Math.min(e.clientX-r.left+14, r.width-280)+"px";
+    tip.style.top  = (e.clientY-r.top+14)+"px";
+    tip.innerHTML = "<b>"+o.userData.pname+"</b><br>"+o.userData.info;
+  } else { tip.style.display="none"; }
+});
+document.getElementById("right").addEventListener("pointerleave", ()=>{ document.getElementById("tip").style.display="none"; });
+
+// ============================================================ labels + HUD + loop
+const labelHost = document.getElementById("labels");
+const leadersSvg = document.getElementById("leaders");
+// Shared occlusion rule (hover picker + tag dimming): transparent ghosts
+// (covers at 0.28, ghosted walls at 0.2) never occlude; neither does a part
+// occlude itself (its decorative meshes carry its pname).
+function firstSolidHit(hits, selfName){
+  for(const h of hits){
+    const o = h.object || {}, m = o.material;
+    if(m && m.transparent && m.opacity < 0.5) continue;
+    if(selfName && o.userData && o.userData.pname === selfName) continue;
+    return h;
+  }
+  return null;
+}
+// Pure layout: anchors [{ax,ay,dist,name}] -> placed tags. Rotation-proof by
+// construction: every tag sits OUTWARD from the view center along its own
+// radial (never a fixed screen offset), with a leader back to its anchor,
+// and a vertical pass guarantees readable separation.
+function layoutLabels(items, W, H, cx, cy){
+  const M = 66, GAP = 24, TOP = 40, BOT = 40;
+  const placed = items.map(function(it, i){
+    let dx = it.ax - cx, dy = it.ay - cy;
+    let len = Math.sqrt(dx*dx + dy*dy);
+    if(len < 12){ const a = (i / Math.max(items.length, 1)) * Math.PI * 2 - Math.PI / 2; dx = Math.cos(a); dy = Math.sin(a); len = 1; }
+    return { ax:it.ax, ay:it.ay, name:it.name,
+             x: it.ax + dx/len*it.dist, y: it.ay + dy/len*it.dist };
+  });
+  for(const p of placed){ p.x = Math.max(M, Math.min(W-M, p.x)); p.y = Math.max(TOP, Math.min(H-BOT, p.y)); }
+  const order = placed.map((p,i)=>i).sort((a,b)=>placed[a].y-placed[b].y);
+  for(let k=1;k<order.length;k++){ const prev=placed[order[k-1]], cur=placed[order[k]]; if(cur.y-prev.y < GAP) cur.y = prev.y+GAP; }
+  const over = placed.length ? placed[order[order.length-1]].y - (H-BOT) : 0;
+  if(over > 0){ for(const p of placed) p.y -= over; }
+  for(const p of placed){ p.x = Math.max(8, Math.min(W-8, p.x)); p.y = Math.max(8, Math.min(H-8, p.y)); }
+  return placed;
+}
+let occCache = {key:"", at:0, dim:{}};
+function updateLabels(){
+  const show = document.getElementById("cLabels").checked;
+  labelHost.style.display = show ? "block" : "none";
+  leadersSvg.style.display = show ? "block" : "none";
+  leadersSvg.setAttribute("width", right.clientWidth);
+  leadersSvg.setAttribute("height", right.clientHeight);
+  if(!show) return;
+  while(labelHost.firstChild) labelHost.removeChild(labelHost.firstChild);
+  const w = right.clientWidth, h = right.clientHeight, tv = new THREE.Vector3();
+  const cc = new THREE.Vector3(0,0,0); cc.project(camera);
+  const cx = (cc.x*0.5+0.5)*w, cy = (-cc.y*0.5+0.5)*h;
+  const items = [];
+  for(const p of PARTS){
+    if(typeof p.lab !== "number") continue;
+    if(!GROUPS[p.group] || !GROUPS[p.group].visible) continue;
+    tv.copy(p.mesh.position); tv.project(camera);
+    if(tv.z > 1) continue;
+    items.push({ax:(tv.x*0.5+0.5)*w, ay:(-tv.y*0.5+0.5)*h, dist:p.lab, name:p.name, wp:p.mesh.position.clone()});
+  }
+  const placed = layoutLabels(items, w, h, cx, cy);
+  const now = (typeof performance !== "undefined" && performance.now) ? performance.now() : 0;
+  const camKey = camera.position.x.toFixed(1)+","+camera.position.y.toFixed(1)+","+camera.position.z.toFixed(1);
+  if(camKey !== occCache.key || now - occCache.at > 400){
+    occCache = {key:camKey, at:now, dim:{}};
+    const ndc = new THREE.Vector2();
+    for(const it of items){
+      ndc.x = it.ax/w*2-1; ndc.y = -(it.ay/h*2-1);
+      ray.setFromCamera(ndc, camera);
+      const h0 = firstSolidHit(ray.intersectObjects(SCENE.children, true), it.name);
+      const ad = camera.position.distanceTo(it.wp);
+      occCache.dim[it.name] = !!h0 && h0.distance < ad - 5;
+    }
+  }
+  let lines = "";
+  for(const p of placed){
+    const dim = !!occCache.dim[p.name];
+    lines += '<line x1="'+p.ax.toFixed(1)+'" y1="'+p.ay.toFixed(1)+'" x2="'+p.x.toFixed(1)+'" y2="'+p.y.toFixed(1)+'" stroke="'+(dim?"#4a5560":"#8b97a6")+'" stroke-width="1"'+(dim?' opacity="0.35"':"")+"/>";
+    const d = document.createElement("div");
+    d.className = "lab" + (dim ? " dim" : "");
+    d.innerHTML = "<i>▪</i> " + p.name;
+    d.style.left = p.x+"px"; d.style.top = p.y+"px";
+    labelHost.appendChild(d);
+  }
+  leadersSvg.setAttribute("viewBox", "0 0 "+w+" "+h);
+  leadersSvg.innerHTML = lines;
+}
+function hud(){
+  document.getElementById("hud").innerHTML =
+    "orbit: drag · zoom: wheel · pan: right-drag<br>" +
+    "dist " + camera.position.distanceTo(controls.target).toFixed(0) +
+    " · explode " + document.getElementById("explode").value + " mm" +
+    " · height <b>" + TOTAL_H.toFixed(1) + " mm</b>";
+}
+let lastW = 0, lastH = 0;
+function resize(){
+  const w = right.clientWidth, h = right.clientHeight;
+  if(w<2||h<2) return;
+  if(w===lastW && h===lastH) return;
+  lastW = w; lastH = h;
+  camera.aspect = w/h; camera.updateProjectionMatrix();
+  renderer.setSize(w,h);
+}
+window.addEventListener("resize", ()=>{ markDirty(); });
+function loop(){
+  requestAnimationFrame(loop);
+  controls.update();
+  if(!dirty) return;      // GPU sleeps while nothing moves
+  dirty = false;
+  resize(); updateLabels(); hud();
+  renderer.render(scene, camera);
+}
+
+// ============================================================ boot + URL params + selftest
+const Q = new URLSearchParams(location.search);
+if(Q.get("wires")==="1"){ USE_WIRES = true; document.getElementById("hdrToggle").checked = true; }
+if(Q.has("explode")){ document.getElementById("explode").value = Q.get("explode"); }
+document.getElementById("explode").oninput = ()=>{ applyExplode(); markDirty(); };
+document.getElementById("cLabels").onchange = ()=>{ markDirty(); };
+document.getElementById("cHoles").onchange = e=>{ setHolesVisible(e.target.checked); markDirty(); };
+document.getElementById("cGhost").onchange = ()=>{ applyVisibility(); markDirty(); };
+document.getElementById("hdrToggle").onchange = e=>{ USE_WIRES = e.target.checked; rebuild(); };
+
+rebuild();
+if(Q.get("view") && VIEWS[Q.get("view")]) setView(Q.get("view")); else setView("iso");
+if(Q.get("selftest")!=="1"){ resize(); loop(); }   // selftest: assertions only, no frames, no GPU
+
+if(Q.get("selftest")==="1"){
+  const res = [];
+  const expH = USE_WIRES ? 30.2 : 35.2;
+  res.push(["height", Math.abs(TOTAL_H-expH)<0.01, TOTAL_H.toFixed(1)+" vs "+expH]);
+  res.push(["parts>=18", PARTS.length>=18, "got "+PARTS.length]);
+  let bad = 0;
+  const bb = new THREE.Box3();
+  for(const p of PARTS){
+    const v = p.mesh.position;
+    if(![v.x,v.y,v.z].every(Number.isFinite)) bad++;
+  }
+  res.push(["positions-finite", bad===0, bad+" bad"]);
+  scene.updateMatrixWorld(true);
+  bb.setFromObject(SCENE);
+  const sz = new THREE.Vector3(); bb.getSize(sz);
+  res.push(["bbox-finite", [sz.x,sz.y,sz.z].every(Number.isFinite), sz.x.toFixed(0)+"x"+sz.y.toFixed(0)+"x"+sz.z.toFixed(0)]);
+  res.push(["bbox-plausible", sz.x>60&&sz.x<120 && sz.z>90&&sz.z<140 && sz.y>25&&sz.y<60,
+            "x"+sz.x.toFixed(0)+" y"+sz.y.toFixed(0)+" z"+sz.z.toFixed(0)]);
+  const fails = res.filter(r=>!r[1]).map(r=>r[0]+":"+r[2]);
+  document.title = (fails.length ? "V3SELFTEST FAIL " : "V3SELFTEST PASS ") + res.length + "/" + (res.length-fails.length) + (fails.length ? " ["+fails.join("; ")+"]" : "");
+}
+
+window.__v3 = { scene:SCENE, camera, renderer, PARTS, GROUPS,
+  info:()=>({parts:PARTS.length, groups:Object.keys(GROUPS), height:TOTAL_H}) };
+</script>
+</body>
+</html>

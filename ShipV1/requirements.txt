@@ -1,0 +1,8 @@
+# Existing parent venv already supplies these; no model downloads at startup.
+numpy
+scipy
+scikit-learn
+torch
+silero-vad
+google-genai
+# MCP stdio, storage, CLI and tests use the Python standard library.
